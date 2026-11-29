@@ -90,7 +90,8 @@ ruzstd = "0.8"
 # held. Cargo.lock now names the one this repository was tested with. To
 # build against an unreleased core, override it locally with
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
-rust-fs-core = { version = "0.3.13" }
+rust-fs-core = { version = "0.5.1", features = ["layers"] }
+serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-qcow2` target above). No derive: the builder API keeps the tool's
 # command a function the man pages and completions can be made from.
@@ -109,23 +110,6 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # reaches a consumer of this crate. Same version as the siblings, so the
 # copies of this guard stay one answer rather than several.
 saphyr = "0.0.12"
-# Partition probe + FS sniff, used by the `inspect` example to demonstrate
-# the qcow2 -> partitions -> sniff stack.
-#
-# FROM THE REGISTRY, NOT FROM ../rust-partitions. chores.yml:11 says
-# `staticlib` is the whole interface a consumer needs; as a path
-# dependency this made that sentence false. Cargo builds the resolve
-# graph for EVERY command, dev-dependencies included, so
-# `cargo build --release` needed that directory on disk exactly as
-# `cargo test` does. Measured on aac5d3d in a checkout carrying only
-# ../rust-fs-core: exit 101 at the build step,
-# `failed to read .../rust-partitions/Cargo.toml`.
-#
-# tests/siblings_the_contract_promises.rs refuses any path dependency on
-# a sibling chores.yml does not declare, and CI no longer checks
-# rust-partitions out, so a path here fails the build rather than
-# quietly reinstating the prerequisite.
-rust-disk-partitions = "0.6.0"
 # Zstd encoder used only by the synthetic-image test harness to build
 # fixture clusters; never linked into the runtime crate.
 zstd = "0.13"
