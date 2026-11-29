@@ -114,8 +114,7 @@ jobs:
       # needs; a second checkout here would let a path dependency on a
       # second sibling pass CI while breaking every consumer who
       # provisioned from that sentence. rust-partitions used to be
-      # checked out below and is not any more -- rust-disk-partitions comes
-      # from the registry. See #69, and
+      # checked out below and is not any more. See #69, and
       # tests/siblings_the_contract_promises.rs.
       - uses: actions/checkout@v4
         with:

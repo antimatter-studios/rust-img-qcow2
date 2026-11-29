@@ -377,22 +377,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "323c417e1d9665a65b263ec744ba09030cfb277e9daa0b018a4ab62e57bc8189"
 
 [[package]]
-name = "rust-disk-partitions"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdf1739304fdc21698bbc793262baa0480c2ad85adaaf4457f31bb9563d41c0d"
-dependencies = [
- "crc32fast",
- "rust-fs-core 0.3.13",
-]
-
-[[package]]
-name = "rust-fs-core"
-version = "0.3.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f1f036d73491e52424995be4598c47192bfc9d4bbd1baa690aef5a9694de1a5"
-
-[[package]]
 name = "rust-fs-core"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -415,9 +399,7 @@ version = "0.6.1"
 dependencies = [
  "clap",
  "flate2",
- "rust-disk-partitions",
- "rust-fs-core 0.3.13",
- "rust-fs-core 0.5.1",
+ "rust-fs-core",
  "ruzstd",
  "saphyr",
  "serde",
