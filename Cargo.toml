@@ -90,7 +90,8 @@ ruzstd = "0.8"
 # held. Cargo.lock now names the one this repository was tested with. To
 # build against an unreleased core, override it locally with
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
-rust-fs-core = { version = "0.3.13" }
+rust-fs-core = { version = "0.5.1", features = ["layers"] }
+serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-qcow2` target above). No derive: the builder API keeps the tool's
 # command a function the man pages and completions can be made from.
@@ -126,6 +127,9 @@ saphyr = "0.0.12"
 # rust-partitions out, so a path here fails the build rather than
 # quietly reinstating the prerequisite.
 rust-disk-partitions = "0.6.0"
+# The released partition probe still takes core 0.3's BlockRead. Only the
+# example bridges that trait. The library and the salvage adapter use 0.5.
+fs-core-legacy = { package = "rust-fs-core", version = "0.3.13" }
 # Zstd encoder used only by the synthetic-image test harness to build
 # fixture clusters; never linked into the runtime crate.
 zstd = "0.13"

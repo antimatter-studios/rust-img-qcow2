@@ -1019,3 +1019,36 @@ fn a_real_backing_chain_still_opens_and_reads_through() {
     let _ = std::fs::remove_file(&parent);
     let _ = std::fs::remove_file(&raw);
 }
+
+#[test]
+fn salvage_reads_around_a_damaged_qemu_l2_entry() {
+    use fs_core::layers::Extent;
+    use fs_core::{BlockRead, FileDevice};
+    use img_qcow2::salvage::Qcow2Salvage;
+
+    let raw = tmp_path("salvage-raw");
+    let qcow = tmp_path("salvage-qcow2");
+    let data: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251 + 1) as u8).collect();
+    std::fs::write(&raw, &data).unwrap();
+    qemu_convert_raw_to_qcow2(&raw, &qcow);
+    qemu_check(&qcow);
+
+    let cluster = 1u64 << read_be32(&qcow, 20);
+    let l2 = first_l2_table_offset(&qcow);
+    assert!(cluster * 2 <= data.len() as u64);
+    let entry = read_be64(&qcow, l2);
+    assert_ne!(entry, 0);
+    patch(&qcow, l2, &(entry | 2).to_be_bytes());
+
+    let source = FileDevice::open(&qcow).unwrap();
+    let disk = Qcow2Salvage.virtual_disk(&source).unwrap();
+    assert_eq!(disk.size_bytes(), data.len() as u64);
+    assert_eq!(disk.unknown(), [Extent::new(0, cluster)]);
+    assert!(disk.read_at(0, &mut [0; 1]).is_err());
+    let mut recovered = vec![0; data.len() - cluster as usize];
+    disk.read_at(cluster, &mut recovered).unwrap();
+    assert_eq!(recovered, data[cluster as usize..]);
+
+    let _ = std::fs::remove_file(&qcow);
+    let _ = std::fs::remove_file(&raw);
+}

@@ -123,6 +123,13 @@ impl Header {
     /// Parse from the first 104 bytes of the file. `bytes` may be longer; only
     /// the prefix is read.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let header = Self::parse_fields(bytes)?;
+        header.check_table_layout()?;
+        Ok(header)
+    }
+
+    /// Decode identifying and geometry fields before validating table placement.
+    pub(crate) fn parse_fields(bytes: &[u8]) -> Result<Self> {
         if bytes.len() < 72 {
             return Err(Error::Corrupt("header shorter than 72 bytes"));
         }
@@ -193,6 +200,42 @@ impl Header {
         } else {
             0
         };
+
+        Ok(Header {
+            version,
+            cluster_bits,
+            cluster_size,
+            virtual_size,
+            crypt_method,
+            l1_size,
+            l1_table_offset,
+            refcount_table_offset,
+            refcount_table_clusters,
+            nb_snapshots,
+            snapshots_offset,
+            backing_file_offset,
+            backing_file_size,
+            incompatible_features,
+            compatible_features,
+            autoclear_features,
+            refcount_order,
+            header_length,
+            compression_type,
+        })
+    }
+
+    pub(crate) fn check_table_layout(&self) -> Result<()> {
+        let Self {
+            cluster_size,
+            virtual_size,
+            l1_size,
+            l1_table_offset,
+            refcount_table_offset,
+            snapshots_offset,
+            backing_file_offset,
+            backing_file_size,
+            ..
+        } = *self;
 
         // Sanity: l1 must be large enough to address the whole virtual disk.
         let l2_entries_per_cluster = cluster_size / crate::reader::TABLE_ENTRY_BYTES;
@@ -293,28 +336,7 @@ impl Header {
                 "backing-file name runs past the first cluster, where it cannot be",
             ));
         }
-
-        Ok(Header {
-            version,
-            cluster_bits,
-            cluster_size,
-            virtual_size,
-            crypt_method,
-            l1_size,
-            l1_table_offset,
-            refcount_table_offset,
-            refcount_table_clusters,
-            nb_snapshots,
-            snapshots_offset,
-            backing_file_offset,
-            backing_file_size,
-            incompatible_features,
-            compatible_features,
-            autoclear_features,
-            refcount_order,
-            header_length,
-            compression_type,
-        })
+        Ok(())
     }
 
     /// Number of u64 entries in one L2 table.

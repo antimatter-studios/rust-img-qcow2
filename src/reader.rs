@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Bits 9..55 inclusive — host cluster offset for L1 and uncompressed L2.
-const OFFSET_MASK: u64 = 0x00ff_ffff_ffff_fe00;
+pub(crate) const OFFSET_MASK: u64 = 0x00ff_ffff_ffff_fe00;
 
 /// Bytes per entry in the refcount table and in an L1 or L2 table.
 ///
@@ -101,13 +101,13 @@ struct ClusterAddress {
 }
 
 /// L2 entry flags.
-const L2_FLAG_COMPRESSED: u64 = 1 << 62;
+pub(crate) const L2_FLAG_COMPRESSED: u64 = 1 << 62;
 /// v3 only: when bit 62 is clear, bit 0 means "this cluster reads as zeros".
-const L2_FLAG_ZERO: u64 = 1 << 0;
+pub(crate) const L2_FLAG_ZERO: u64 = 1 << 0;
 /// COPIED: bit 63 of an L1 or L2 entry. Set means "this cluster's refcount
 /// is exactly 1, so it can be written through without copy-on-write."
 /// Always set when the writer allocates a fresh cluster.
-const L2_FLAG_COPIED: u64 = 1 << 63;
+pub(crate) const L2_FLAG_COPIED: u64 = 1 << 63;
 
 /// Bits an L1 entry must leave clear: 0..=8 below the offset field and
 /// 56..=62 above it. Bit 63 is COPIED and bits 9..=55 are the offset.
@@ -115,7 +115,7 @@ const L2_FLAG_COPIED: u64 = 1 << 63;
 /// An L1 entry has no compressed flag and no zero flag — bit 62 means
 /// "compressed" one level down and nothing here — so the reserved span
 /// above the offset is one bit wider than an L2 entry's.
-const L1_RESERVED_MASK: u64 = 0x7f00_0000_0000_01ff;
+pub(crate) const L1_RESERVED_MASK: u64 = 0x7f00_0000_0000_01ff;
 
 /// Bits a standard (uncompressed) L2 entry must leave clear: 1..=8 and
 /// 56..=61. Bit 0 is the v3 zero flag, 9..=55 the host offset, 62 the
@@ -129,7 +129,7 @@ const L1_RESERVED_MASK: u64 = 0x7f00_0000_0000_01ff;
 /// reserved bits set" and refuses to convert the image; the bits are
 /// how a producer says something this reader would not understand, so
 /// following the entry anyway is guessing.
-const L2_RESERVED_MASK: u64 = 0x3f00_0000_0000_01fe;
+pub(crate) const L2_RESERVED_MASK: u64 = 0x3f00_0000_0000_01fe;
 
 /// Maximum backing-file recursion depth. A pathological chain (or a cycle)
 /// is rejected rather than blowing the stack or hanging.
@@ -1705,54 +1705,7 @@ impl Qcow2Reader {
         let mut compressed = vec![0u8; byte_len];
         self.dev_read(host_off, &mut compressed)?;
 
-        // Dispatch on the v3 compression_type field. 0 = zlib (raw
-        // deflate per the qcow2 spec — no zlib header), 1 = zstd. v2
-        // images leave the field at the default 0.
-        let mut decoded = vec![0u8; cluster_size];
-        match self.header.compression_type {
-            0 => {
-                let mut decoder = DeflateDecoder::new(&compressed[..]);
-                decoder
-                    .read_exact(&mut decoded)
-                    .map_err(|e| Error::Decompress(e.to_string()))?;
-            }
-            1 => {
-                // ruzstd's StreamingDecoder reads one or more zstd frames
-                // and yields the decoded byte stream. read_to_end is
-                // used (not read_exact) because zstd frames know their
-                // own decompressed length; we then check it matches the
-                // cluster size we expected.
-                //
-                // ONE BYTE MORE THAN A CLUSTER, and no further. The
-                // descriptor bounds how much compressed payload there
-                // is -- at most about 4 MiB -- and says nothing about
-                // how much it decodes to. Zeros compress to almost
-                // nothing, so a payload inside a single 512-byte sector
-                // decoded to 64 MiB and reached 2.35 GB resident before
-                // the length was compared to the cluster size, which
-                // happened after the whole frame was in memory. The
-                // extra byte is what makes "too long" still detectable
-                // once the read stops early.
-                let decoder = ruzstd::decoding::StreamingDecoder::new(&compressed[..])
-                    .map_err(|e| Error::Decompress(e.to_string()))?;
-                let mut out = Vec::with_capacity(cluster_size);
-                decoder
-                    .take(cluster_size as u64 + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|e| Error::Decompress(e.to_string()))?;
-                if out.len() != cluster_size {
-                    return Err(Error::Decompress(format!(
-                        "zstd frame produced {} bytes, expected {}",
-                        out.len(),
-                        cluster_size
-                    )));
-                }
-                decoded.copy_from_slice(&out);
-            }
-            _ => {
-                return Err(Error::Unsupported("unknown compression_type"));
-            }
-        }
+        let decoded = decode_cluster(&compressed, cluster_size, self.header.compression_type)?;
 
         dst.copy_from_slice(&decoded[skip..skip + dst.len()]);
 
@@ -1761,6 +1714,64 @@ impl Qcow2Reader {
         *cache = Some((virt_cluster, decoded));
         Ok(())
     }
+}
+
+/// Decode one whole cluster, with its output bounded by the image geometry.
+pub(crate) fn decode_cluster(
+    compressed: &[u8],
+    cluster_size: usize,
+    compression_type: u8,
+) -> Result<Vec<u8>> {
+    // Dispatch on the v3 compression_type field. 0 = zlib (raw
+    // deflate per the qcow2 spec — no zlib header), 1 = zstd. v2
+    // images leave the field at the default 0.
+    let mut decoded = vec![0u8; cluster_size];
+    match compression_type {
+        0 => {
+            let mut decoder = DeflateDecoder::new(compressed);
+            decoder
+                .read_exact(&mut decoded)
+                .map_err(|e| Error::Decompress(e.to_string()))?;
+        }
+        1 => {
+            // ruzstd's StreamingDecoder reads one or more zstd frames
+            // and yields the decoded byte stream. read_to_end is
+            // used (not read_exact) because zstd frames know their
+            // own decompressed length; we then check it matches the
+            // cluster size we expected.
+            //
+            // ONE BYTE MORE THAN A CLUSTER, and no further. The
+            // descriptor bounds how much compressed payload there
+            // is -- at most about 4 MiB -- and says nothing about
+            // how much it decodes to. Zeros compress to almost
+            // nothing, so a payload inside a single 512-byte sector
+            // decoded to 64 MiB and reached 2.35 GB resident before
+            // the length was compared to the cluster size, which
+            // happened after the whole frame was in memory. The
+            // extra byte is what makes "too long" still detectable
+            // once the read stops early.
+            let decoder = ruzstd::decoding::StreamingDecoder::new(compressed)
+                .map_err(|e| Error::Decompress(e.to_string()))?;
+            let mut out = Vec::with_capacity(cluster_size);
+            decoder
+                .take(cluster_size as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|e| Error::Decompress(e.to_string()))?;
+            if out.len() != cluster_size {
+                return Err(Error::Decompress(format!(
+                    "zstd frame produced {} bytes, expected {}",
+                    out.len(),
+                    cluster_size
+                )));
+            }
+            decoded.copy_from_slice(&out);
+        }
+        _ => {
+            return Err(Error::Unsupported("unknown compression_type"));
+        }
+    }
+
+    Ok(decoded)
 }
 
 /// The L1 or L2 entry that points at a host cluster we have just
@@ -1808,7 +1819,7 @@ fn l2_entry_for(host_off: u64) -> u64 {
 /// keeps the two honest is `tests/qemu_validation.rs`, which hands our
 /// compressed images to an external tool and compares its decode with
 /// ours.
-fn decode_compressed_descriptor(entry: u64, cluster_bits: u32) -> (u64, usize) {
+pub(crate) fn decode_compressed_descriptor(entry: u64, cluster_bits: u32) -> (u64, usize) {
     // Bits 62 and 63 are the COMPRESSED and COPIED flags; the
     // descriptor is everything below them.
     let descriptor = entry & ((1u64 << 62) - 1);
