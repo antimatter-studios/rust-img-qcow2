@@ -433,7 +433,8 @@ jobs:
       # tests/ci_profile.rs holds this loop and its floor in place. The floor
       # went to 2 when test-package-cli.sh left with the packaging it tested
       # (rust-fs-core's now, tested there, #146), and to 3 with
-      # test-ci-profile.sh, the CI plan and verdict truth tables.
+      # test-ci-profile.sh, the CI plan and verdict truth tables, and to 4
+      # with test-images-on-disk.sh, which keeps the tests' images on disk.
       - name: script tests (tests/scripts/*.sh, by glob)
         working-directory: rust-img-qcow2
         shell: bash
@@ -446,7 +447,7 @@ jobs:
             bash "$t" || failed=$((failed + 1))
             ran=$((ran + 1))
           done
-          floor=3
+          floor=4
           echo "ran $ran script tests, $failed failed (floor $floor)"
           [ "$failed" -eq 0 ] || exit 1
           [ "$ran" -ge "$floor" ] || { echo "::error::ran $ran script tests, floor is $floor"; exit 1; }

@@ -1,12 +1,19 @@
 //! Recovery fixtures use literal offsets from the QCOW2 wire format.
+//!
+//! Every fixture is an image file on disk (a `FileVolume`), never bytes held
+//! in memory: a damaged case is either the file itself, written to, or an
+//! `Overlay` of its few damaged bytes over the healthy file.
 
 use std::io::{self, Write};
 use std::sync::Arc;
 
 use flate2::{write::DeflateEncoder, Compression};
-use fs_core::layers::conformance::salvage::{run, Damaged, Driver, Evidence};
+use fs_core::layers::conformance::salvage::{
+    run_sources, DamagedSource, Evidence, Overlay, SourceDriver,
+};
 use fs_core::layers::{DamageKind, Extent, SalvageError};
-use fs_core::{BlockDevice, BlockRead};
+use fs_core::test_support::{FileVolume, CHUNK};
+use fs_core::{BlockRead, ReadOnlyDevice};
 use img_qcow2::{salvage::Qcow2Salvage, Qcow2Reader};
 
 const CLUSTER: usize = 512;
@@ -19,56 +26,97 @@ const DATA_A: usize = 4 * CLUSTER;
 const DATA_B: usize = 5 * CLUSTER;
 const DATA_C: usize = 6 * CLUSTER;
 const REFCOUNTS: usize = 7 * CLUSTER;
+/// The healthy image's length: it ends with the refcount block.
+const IMAGE: usize = REFCOUNTS + CLUSTER;
 
-fn put32(image: &mut [u8], offset: usize, value: u32) {
-    image[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+/// A fixture image in a file of its own, removed when dropped.
+struct Fixture(FileVolume);
+
+impl Fixture {
+    /// The healthy image.
+    fn healthy() -> Self {
+        Self::healthy_in(IMAGE as u64)
+    }
+
+    /// The healthy image in a file of `len` bytes: cut short when `len` is
+    /// below [`IMAGE`], with zeros after it when above.
+    fn healthy_in(len: u64) -> Self {
+        let fixture = Fixture(FileVolume::new("qcow2-salvage", len));
+        fixture.put(0, b"QFI\xfb");
+        fixture.put32(4, 3);
+        fixture.put32(20, 9);
+        fixture.put64(24, VIRTUAL as u64);
+        fixture.put32(36, 2);
+        fixture.put64(40, L1 as u64);
+        fixture.put64(48, REFCOUNTS as u64);
+        fixture.put32(56, 1);
+        fixture.put32(96, 4);
+        fixture.put32(100, 104);
+        fixture.put64(L1, L2_A as u64);
+        fixture.put64(L1 + 8, L2_B as u64);
+        fixture.put64(L2_A, DATA_A as u64);
+        fixture.put64(L2_A + 16, DATA_B as u64);
+        fixture.put64(L2_B, DATA_C as u64);
+        fixture.put64(L2_B + 8, 1); // explicit zero
+        fixture.put(DATA_A, &[0x71; CLUSTER]);
+        fixture.put(DATA_B, &[0x82; CLUSTER]);
+        fixture.put(DATA_C, &[0x93; CLUSTER]);
+        fixture
+    }
+
+    /// Writes `bytes` at `offset`, keeping only what falls inside the file,
+    /// so the same writes build a whole image and one cut short.
+    fn put(&self, offset: usize, bytes: &[u8]) {
+        let len = self.0.len() as usize;
+        let end = (offset + bytes.len()).min(len);
+        if offset < end {
+            self.0.write(offset as u64, &bytes[..end - offset]);
+        }
+    }
+
+    fn put32(&self, offset: usize, value: u32) {
+        self.put(offset, &value.to_be_bytes());
+    }
+
+    fn put64(&self, offset: usize, value: u64) {
+        self.put(offset, &value.to_be_bytes());
+    }
+
+    /// The file as a source, with nothing unreadable yet.
+    fn image(&self) -> Image {
+        Image::new(self.0.read_only())
+    }
 }
 
-fn put64(image: &mut [u8], offset: usize, value: u64) {
-    image[offset..offset + 8].copy_from_slice(&value.to_be_bytes());
+/// What the healthy image's guest holds at `at`.
+fn expected_at(at: usize) -> u8 {
+    if at < CLUSTER {
+        0x71
+    } else if (2 * CLUSTER..3 * CLUSTER).contains(&at) {
+        0x82
+    } else if (L1_SPAN..L1_SPAN + CLUSTER).contains(&at) {
+        0x93
+    } else {
+        0
+    }
 }
 
-fn healthy() -> Vec<u8> {
-    let mut image = vec![0; REFCOUNTS + CLUSTER];
-    image[..4].copy_from_slice(b"QFI\xfb");
-    put32(&mut image, 4, 3);
-    put32(&mut image, 20, 9);
-    put64(&mut image, 24, VIRTUAL as u64);
-    put32(&mut image, 36, 2);
-    put64(&mut image, 40, L1 as u64);
-    put64(&mut image, 48, REFCOUNTS as u64);
-    put32(&mut image, 56, 1);
-    put32(&mut image, 96, 4);
-    put32(&mut image, 100, 104);
-    put64(&mut image, L1, L2_A as u64);
-    put64(&mut image, L1 + 8, L2_B as u64);
-    put64(&mut image, L2_A, DATA_A as u64);
-    put64(&mut image, L2_A + 16, DATA_B as u64);
-    put64(&mut image, L2_B, DATA_C as u64);
-    put64(&mut image, L2_B + 8, 1); // explicit zero
-    image[DATA_A..DATA_A + CLUSTER].fill(0x71);
-    image[DATA_B..DATA_B + CLUSTER].fill(0x82);
-    image[DATA_C..DATA_C + CLUSTER].fill(0x93);
-    image
+/// What the healthy image's guest holds over `range`.
+fn expected(range: std::ops::Range<usize>) -> Vec<u8> {
+    range.map(expected_at).collect()
 }
 
-fn expected() -> Vec<u8> {
-    let mut guest = vec![0; VIRTUAL];
-    guest[..CLUSTER].fill(0x71);
-    guest[2 * CLUSTER..3 * CLUSTER].fill(0x82);
-    guest[L1_SPAN..L1_SPAN + CLUSTER].fill(0x93);
-    guest
-}
-
+/// A fixture file whose reads fail wherever they touch an unreadable extent,
+/// as on failing media.
 struct Image {
-    bytes: Vec<u8>,
+    source: Arc<dyn BlockRead>,
     unreadable: Vec<Extent>,
 }
 
 impl Image {
-    fn new(bytes: Vec<u8>) -> Self {
+    fn new(source: Arc<dyn BlockRead>) -> Self {
         Self {
-            bytes,
+            source,
             unreadable: Vec::new(),
         }
     }
@@ -84,41 +132,26 @@ impl BlockRead for Image {
         {
             return Err(io::Error::other("unreadable fixture bytes").into());
         }
-        let bytes = span
-            .end()
+        span.end()
             .filter(|&end| end <= self.size_bytes())
-            .map(|end| &self.bytes[offset as usize..end as usize])
             .ok_or(fs_core::Error::OutOfBounds {
                 offset,
                 len: span.length,
                 size: self.size_bytes(),
             })?;
-        output.copy_from_slice(bytes);
-        Ok(())
+        self.source.read_at(offset, output)
     }
 
     fn size_bytes(&self) -> u64 {
-        self.bytes.len() as u64
+        self.source.size_bytes()
     }
 }
 
-impl BlockDevice for Image {
-    fn write_at(&self, _: u64, _: &[u8]) -> fs_core::Result<()> {
-        Err(fs_core::Error::ReadOnly)
-    }
-
-    fn flush(&self) -> fs_core::Result<()> {
-        Ok(())
-    }
-
-    fn is_writable(&self) -> bool {
-        false
-    }
+struct Qcow2 {
+    healthy: Fixture,
 }
 
-struct Qcow2;
-
-impl Driver for Qcow2 {
+impl SourceDriver for Qcow2 {
     type Adapter = Qcow2Salvage;
     type StrictError = String;
 
@@ -126,59 +159,66 @@ impl Driver for Qcow2 {
         Qcow2Salvage
     }
 
-    fn strict(&self, source: &dyn BlockRead) -> Result<(), String> {
-        let mut bytes = vec![0; source.size_bytes() as usize];
-        source
-            .read_at(0, &mut bytes)
+    /// Opens the source and reads the whole guest, a mebibyte at a time.
+    fn strict(&self, source: Arc<dyn BlockRead>) -> Result<(), String> {
+        let reader = Qcow2Reader::open_on_device(Arc::new(ReadOnlyDevice::new(source)))
             .map_err(|err| err.to_string())?;
-        let reader = Qcow2Reader::open_on_device(Arc::new(Image::new(bytes)))
-            .map_err(|err| err.to_string())?;
-        let mut guest = vec![0; reader.virtual_size() as usize];
-        reader.read_at(0, &mut guest).map_err(|err| err.to_string())
+        let size = reader.virtual_size();
+        let mut guest = vec![0; CHUNK];
+        let mut at = 0;
+        while at < size {
+            let want = CHUNK.min((size - at) as usize);
+            reader
+                .read_at(at, &mut guest[..want])
+                .map_err(|err| err.to_string())?;
+            at += want as u64;
+        }
+        Ok(())
     }
 
-    fn healthy(&self) -> Vec<u8> {
-        healthy()
+    fn healthy(&self) -> Arc<dyn BlockRead> {
+        self.healthy.0.read_only()
     }
 
-    fn damaged(&self) -> Vec<Damaged> {
-        let mut reserved = healthy();
-        put64(&mut reserved, L2_A + 8, 2);
-        let mut bad_signature = healthy();
-        bad_signature[0] ^= 1;
-        let mut bad_refcount_pointer = healthy();
-        put64(&mut bad_refcount_pointer, 48, REFCOUNTS as u64 + 1);
-        let mut bad_l1 = healthy();
-        put64(&mut bad_l1, L1, 0x10000);
-        let mut short_l1 = healthy();
-        put32(&mut short_l1, 36, 1);
+    fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
+        let patched = |offset: usize, bytes: &[u8]| -> Arc<dyn BlockRead> {
+            Arc::new(Overlay::new(healthy.clone()).patch(offset as u64, bytes))
+        };
         vec![
-            Damaged::new("L2 reserved bit", reserved, Evidence::BrokenWalk),
-            Damaged::new(
+            DamagedSource::new(
+                "L2 reserved bit",
+                patched(L2_A + 8, &2u64.to_be_bytes()),
+                Evidence::BrokenWalk,
+            ),
+            DamagedSource::new(
                 "bad header magic",
-                bad_signature,
+                patched(0, &[b'Q' ^ 1]),
                 Evidence::Damage(DamageKind::Signature),
             ),
-            Damaged::new(
+            DamagedSource::new(
                 "bad refcount table pointer",
-                bad_refcount_pointer,
+                patched(48, &(REFCOUNTS as u64 + 1).to_be_bytes()),
                 Evidence::Damage(DamageKind::Malformed),
             ),
-            Damaged::new("L2 table outside the file", bad_l1, Evidence::BrokenWalk),
-            Damaged::new(
+            DamagedSource::new(
+                "L2 table outside the file",
+                patched(L1, &0x10000u64.to_be_bytes()),
+                Evidence::BrokenWalk,
+            ),
+            DamagedSource::new(
                 "undersized L1",
-                short_l1,
+                patched(36, &1u32.to_be_bytes()),
                 Evidence::Damage(DamageKind::Malformed),
             ),
-            Damaged::new(
+            DamagedSource::new(
                 "unreadable L1 entry",
-                healthy(),
+                healthy.clone(),
                 Evidence::Damage(DamageKind::Unreadable),
             )
             .unreadable(Extent::new(L1 as u64, 8)),
-            Damaged::new(
+            DamagedSource::new(
                 "unreadable L2 entry",
-                healthy(),
+                healthy.clone(),
                 Evidence::Damage(DamageKind::Unreadable),
             )
             .unreadable(Extent::new(L2_A as u64 + 8, 8)),
@@ -188,7 +228,10 @@ impl Driver for Qcow2 {
 
 #[test]
 fn the_salvage_adapter_conforms() {
-    run(&Qcow2).assert_conforms();
+    run_sources(&Qcow2 {
+        healthy: Fixture::healthy(),
+    })
+    .assert_conforms();
 }
 
 /// Compare every surviving byte, including the sparse regions, and check
@@ -197,12 +240,11 @@ fn check(image: &Image, unknown: &[Extent]) {
     let disk = Qcow2Salvage.virtual_disk(image).unwrap();
     assert_eq!(disk.size_bytes(), VIRTUAL as u64);
     assert_eq!(disk.unknown(), unknown);
-    let expected = expected();
     let mut at = 0;
     for span in unknown {
         let mut known = vec![0xFF; span.offset as usize - at];
         disk.read_at(at as u64, &mut known).unwrap();
-        assert_eq!(known[..], expected[at..span.offset as usize]);
+        assert_eq!(known[..], expected(at..span.offset as usize)[..]);
 
         let crossing = span.offset.saturating_sub(1);
         let mut refused = [0xAA; 2];
@@ -212,20 +254,21 @@ fn check(image: &Image, unknown: &[Extent]) {
     }
     let mut tail = vec![0xFF; VIRTUAL - at];
     disk.read_at(at as u64, &mut tail).unwrap();
-    assert_eq!(tail[..], expected[at..]);
+    assert_eq!(tail[..], expected(at..VIRTUAL)[..]);
 }
 
 #[test]
 fn ancillary_header_damage_leaves_the_active_map_readable() {
-    let mut bytes = healthy();
-    put64(&mut bytes, 48, REFCOUNTS as u64 + 1);
-    put64(&mut bytes, 72, 2); // corrupt bit is recorded evidence
-    check(&Image::new(bytes), &[]);
+    let fixture = Fixture::healthy();
+    fixture.put64(48, REFCOUNTS as u64 + 1);
+    fixture.put64(72, 2); // corrupt bit is recorded evidence
+    check(&fixture.image(), &[]);
 }
 
 #[test]
 fn unreadable_table_entries_leave_their_neighbors_intact() {
-    let mut image = Image::new(healthy());
+    let fixture = Fixture::healthy();
+    let mut image = fixture.image();
     image.unreadable.push(Extent::new(L2_A as u64 + 8, 8));
     check(&image, &[Extent::new(CLUSTER as u64, CLUSTER as u64)]);
     image.unreadable.push(Extent::new(L1 as u64 + 8, 8));
@@ -240,15 +283,14 @@ fn unreadable_table_entries_leave_their_neighbors_intact() {
 
 #[test]
 fn a_truncated_l2_table_keeps_its_complete_entries() {
-    let mut bytes = healthy();
     // Move L2 B after all data and cut the image after one full entry and
     // half of the next one. Zero in that partial entry proves nothing.
-    let tail = bytes.len();
-    bytes.extend_from_slice(&(DATA_C as u64).to_be_bytes());
-    bytes.extend_from_slice(&[0; 4]);
-    put64(&mut bytes, L1 + 8, tail as u64);
+    let tail = IMAGE;
+    let fixture = Fixture::healthy_in((tail + 8 + 4) as u64);
+    fixture.put64(tail, DATA_C as u64);
+    fixture.put64(L1 + 8, tail as u64);
     check(
-        &Image::new(bytes),
+        &fixture.image(),
         &[Extent::new(
             (L1_SPAN + CLUSTER) as u64,
             (3 * CLUSTER) as u64,
@@ -258,41 +300,40 @@ fn a_truncated_l2_table_keeps_its_complete_entries() {
 
 #[test]
 fn a_truncated_data_cluster_keeps_its_readable_prefix() {
-    let mut bytes = healthy();
-    bytes.truncate(DATA_C + 100);
+    let fixture = Fixture::healthy_in((DATA_C + 100) as u64);
     check(
-        &Image::new(bytes),
+        &fixture.image(),
         &[Extent::new((L1_SPAN + 100) as u64, (CLUSTER - 100) as u64)],
     );
 }
 
 #[test]
 fn a_data_pointer_into_an_l2_table_is_unknown() {
-    let mut bytes = healthy();
-    put64(&mut bytes, L2_A, L2_B as u64);
-    check(&Image::new(bytes), &[Extent::new(0, CLUSTER as u64)]);
+    let fixture = Fixture::healthy();
+    fixture.put64(L2_A, L2_B as u64);
+    check(&fixture.image(), &[Extent::new(0, CLUSTER as u64)]);
 }
 
 #[test]
 fn compressed_data_is_read_or_marked_unknown() {
-    let mut bytes = healthy();
+    let fixture = Fixture::healthy();
     let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(&[0x71; CLUSTER]).unwrap();
     let compressed = encoder.finish().unwrap();
-    bytes[DATA_A..DATA_A + compressed.len()].copy_from_slice(&compressed);
-    put64(&mut bytes, L2_A, (1 << 62) | DATA_A as u64);
-    check(&Image::new(bytes.clone()), &[]);
-    bytes[DATA_A] = 0x07; // deflate block type 3 is reserved
-    check(&Image::new(bytes), &[Extent::new(0, CLUSTER as u64)]);
+    fixture.put(DATA_A, &compressed);
+    fixture.put64(L2_A, (1 << 62) | DATA_A as u64);
+    check(&fixture.image(), &[]);
+    fixture.put(DATA_A, &[0x07]); // deflate block type 3 is reserved
+    check(&fixture.image(), &[Extent::new(0, CLUSTER as u64)]);
 }
 
 #[test]
 fn explicit_zero_survives_without_the_backing_file() {
-    let mut bytes = healthy();
-    put64(&mut bytes, 8, 112);
-    put32(&mut bytes, 16, 4);
-    bytes[112..116].copy_from_slice(b"base");
-    let image = Image::new(bytes);
+    let fixture = Fixture::healthy();
+    fixture.put64(8, 112);
+    fixture.put32(16, 4);
+    fixture.put(112, b"base");
+    let image = fixture.image();
     let disk = Qcow2Salvage.virtual_disk(&image).unwrap();
     let mut data = [0xFF; CLUSTER];
     disk.read_at((L1_SPAN + CLUSTER) as u64, &mut data).unwrap();
@@ -305,20 +346,20 @@ fn explicit_zero_survives_without_the_backing_file() {
 
 #[test]
 fn the_active_header_cannot_be_replaced_by_a_guess() {
-    let mut bytes = healthy();
-    bytes[0] ^= 1;
+    let fixture = Fixture::healthy();
+    fixture.put(0, &[b'Q' ^ 1]);
     assert!(matches!(
-        Qcow2Salvage.virtual_disk(&Image::new(bytes)),
+        Qcow2Salvage.virtual_disk(&fixture.image()),
         Err(SalvageError::NoGeometry)
     ));
 }
 
 #[test]
 fn version_two_and_an_unreadable_data_sector() {
-    let mut bytes = healthy();
-    put32(&mut bytes, 4, 2);
-    put64(&mut bytes, L2_B + 8, 0); // v2 has no explicit zero flag
-    let mut image = Image::new(bytes);
+    let fixture = Fixture::healthy();
+    fixture.put32(4, 2);
+    fixture.put64(L2_B + 8, 0); // v2 has no explicit zero flag
+    let mut image = fixture.image();
     check(&image, &[]);
     image
         .unreadable
@@ -328,10 +369,10 @@ fn version_two_and_an_unreadable_data_sector() {
 
 #[test]
 fn an_undersized_l1_marks_the_uncovered_guest_tail() {
-    let mut bytes = healthy();
-    put32(&mut bytes, 36, 1);
+    let fixture = Fixture::healthy();
+    fixture.put32(36, 1);
     check(
-        &Image::new(bytes),
+        &fixture.image(),
         &[Extent::new(L1_SPAN as u64, (VIRTUAL - L1_SPAN) as u64)],
     );
 }

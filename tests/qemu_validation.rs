@@ -177,17 +177,18 @@ fn our_reader_returns_qemu_populated_pattern() {
     let raw = tmp_path("pattern-src");
     let qcow = tmp_path("pattern-dst");
 
-    let mut data = vec![0u8; 4096 * 8];
-    for (i, b) in data.iter_mut().enumerate() {
-        *b = (i % 251) as u8;
-    }
-    std::fs::write(&raw, &data).unwrap();
+    let len = 4096 * 8;
+    let pattern = |i: u64| (i % 251) as u8;
+    write_pattern(&raw, len, pattern);
     qemu_convert_raw_to_qcow2(&raw, &qcow);
 
+    // One read of the whole guest, compared with the pattern written.
     let r = Qcow2Reader::open(&qcow).unwrap();
-    let mut buf = vec![0u8; data.len()];
-    r.read_at(0, &mut buf).unwrap();
-    assert_eq!(buf, data, "byte mismatch reading qemu-produced image");
+    assert_eq!(
+        first_difference(0, len, |at, buf| r.read_at(at, buf).unwrap(), pattern),
+        None,
+        "byte mismatch reading qemu-produced image"
+    );
 }
 
 /// Direction 3 (cross-write, structural): create with qemu-img, write
@@ -306,10 +307,11 @@ fn qemu_can_extract_our_written_bytes() {
 
     qemu_convert_to_raw(&qcow, &raw);
 
-    let out = std::fs::read(&raw).unwrap();
-    assert_eq!(&out[..payload.len()], payload);
-    assert!(
-        out[payload.len()..].iter().all(|&b| b == 0),
+    assert_eq!(read_region(&raw, 0, payload.len()), payload);
+    let rest = payload.len() as u64;
+    assert_eq!(
+        file_difference(&raw, rest, file_len(&raw) - rest, |_| 0),
+        None,
         "rest of the converted raw image should be zero"
     );
 }
@@ -391,9 +393,9 @@ fn qemu_can_decompress_our_zlib_synthetic() {
 
     // qemu-img must decompress our compressed cluster identically.
     qemu_convert_to_raw(&qcow, &raw);
-    let out = std::fs::read(&raw).unwrap();
+    let out = read_region(&raw, 0, CLUSTER_SIZE as usize);
     assert!(
-        out[..CLUSTER_SIZE as usize].iter().all(|&b| b == 0xCC),
+        out.iter().all(|&b| b == 0xCC),
         "qemu's view of our compressed cluster diverges from ours"
     );
 }
@@ -421,9 +423,9 @@ fn qemu_can_decompress_our_zstd_synthetic() {
     build_zstd_compressed_image(&qcow, 0xCC);
 
     qemu_convert_to_raw(&qcow, &raw);
-    let out = std::fs::read(&raw).unwrap();
+    let out = read_region(&raw, 0, CLUSTER_SIZE as usize);
     assert!(
-        out[..CLUSTER_SIZE as usize].iter().all(|&b| b == 0xCC),
+        out.iter().all(|&b| b == 0xCC),
         "qemu's view of our zstd cluster diverges from ours"
     );
 }
@@ -546,8 +548,7 @@ fn an_unaligned_l2_entry_is_refused_by_the_validator_and_by_us() {
     let raw = tmp_path("unaligned-src");
     let qcow = tmp_path("unaligned-dst");
 
-    let data = vec![0x5Au8; 4096 * 8];
-    std::fs::write(&raw, &data).unwrap();
+    write_pattern(&raw, 4096 * 8, |_| 0x5A);
     qemu_convert_raw_to_qcow2(&raw, &qcow);
     // The image is well-formed until we move one entry.
     qemu_check(&qcow);
@@ -594,7 +595,7 @@ fn the_zero_flag_on_a_v2_image_is_refused_by_the_validator_and_by_us() {
     for (compat, refused) in [("0.10", true), ("1.1", false)] {
         let raw = tmp_path(&format!("v2zero-src-{compat}"));
         let qcow = tmp_path(&format!("v2zero-dst-{compat}"));
-        std::fs::write(&raw, vec![0xAAu8; 4096 * 8]).unwrap();
+        write_pattern(&raw, 4096 * 8, |_| 0xAA);
         assert_qemu(&[
             "convert",
             "-f",
@@ -644,8 +645,8 @@ fn the_zero_flag_on_a_v2_image_is_refused_by_the_validator_and_by_us() {
                 "compat={compat}: the validator should read a v3 zero cluster:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
-            let theirs = std::fs::read(&out_path).unwrap();
-            assert!(theirs[..512].iter().all(|&b| b == 0), "validator: zeros");
+            let theirs = read_region(&out_path, 0, 512);
+            assert!(theirs.iter().all(|&b| b == 0), "validator: zeros");
             assert!(
                 ours.is_ok() && buf.iter().all(|&b| b == 0),
                 "compat={compat}: v3 zero flag reads as zeros, got {ours:?} {:02x?}",
@@ -695,11 +696,9 @@ fn a_write_leaves_an_internal_snapshot_holding_what_it_held() {
     let img = tmp_path("snap-img");
     let snap_out = tmp_path("snap-view");
 
-    let mut data = vec![0u8; 65_536 * 4];
-    for (i, b) in data.iter_mut().enumerate() {
-        *b = (i % 251) as u8;
-    }
-    std::fs::write(&raw, &data).unwrap();
+    let len = 65_536 * 4;
+    let pattern = |i: u64| (i % 251) as u8;
+    write_pattern(&raw, len, pattern);
     qemu_convert_raw_to_qcow2(&raw, &img);
     qemu_snapshot_create(&img, "s1");
     qemu_check(&img);
@@ -715,12 +714,12 @@ fn a_write_leaves_an_internal_snapshot_holding_what_it_held() {
 
     // And the snapshot still holds the pre-write bytes.
     qemu_convert_snapshot_to_raw(&img, "s1", &snap_out);
-    let seen = std::fs::read(&snap_out).unwrap();
+    let changed = file_difference(&snap_out, 0, len, pattern);
     assert_eq!(
-        &seen[..data.len()],
-        &data[..],
+        changed,
+        None,
         "the snapshot's view changed; first bytes are {:02x?}",
-        &seen[..8]
+        read_region(&snap_out, 0, 8)
     );
 
     // The live view is the one that changed.
@@ -730,18 +729,27 @@ fn a_write_leaves_an_internal_snapshot_holding_what_it_held() {
     assert!(live.iter().all(|&b| b == 0xEE), "the write did not land");
 }
 
+/// The byte [`populated_qcow2`]'s guest holds at `offset`.
+fn populated_byte(offset: u64) -> u8 {
+    (offset % 251) as u8
+}
+
+/// The `len` bytes [`populated_qcow2`]'s guest holds at `offset`.
+fn populated(offset: u64, len: u64) -> Vec<u8> {
+    (offset..offset + len).map(populated_byte).collect()
+}
+
 /// A 3 MiB pattern converted to qcow2 by the reference tool, so the
-/// tables are where a real producer puts them.
-fn populated_qcow2(name: &str) -> (std::path::PathBuf, Vec<u8>) {
+/// tables are where a real producer puts them. The guest holds
+/// [`populated_byte`] at every offset; the pattern is generated straight
+/// into the raw source file, never held.
+fn populated_qcow2(name: &str) -> std::path::PathBuf {
     let raw = tmp_path(&format!("{name}-raw"));
     let qcow = tmp_path(name);
-    let data = (0..(3 * 1024 * 1024))
-        .map(|i| (i % 251) as u8)
-        .collect::<Vec<u8>>();
-    std::fs::write(&raw, &data).unwrap();
+    write_pattern(&raw, 3 * 1024 * 1024, populated_byte);
     qemu_convert_raw_to_qcow2(&raw, &qcow);
     let _ = std::fs::remove_file(&raw);
-    (qcow, data)
+    qcow
 }
 
 /// A table offset that is not cluster-aligned is refused by the
@@ -764,7 +772,7 @@ fn an_unaligned_table_offset_is_refused_by_the_validator_and_by_us() {
             "Reference count table offset invalid",
         ),
     ] {
-        let (qcow, data) = populated_qcow2(field);
+        let qcow = populated_qcow2(field);
 
         // Positive control: untouched, both of us read it.
         qemu_check(&qcow);
@@ -772,7 +780,11 @@ fn an_unaligned_table_offset_is_refused_by_the_validator_and_by_us() {
             let r = Qcow2Reader::open(&qcow).unwrap();
             let mut buf = vec![0u8; 4096];
             r.read_at(0, &mut buf).unwrap();
-            assert_eq!(buf, data[..4096], "{field}: the untouched image must read");
+            assert_eq!(
+                buf,
+                populated(0, 4096),
+                "{field}: the untouched image must read"
+            );
         }
 
         let real = read_be64(&qcow, header_offset);
@@ -799,7 +811,7 @@ fn an_unaligned_table_offset_is_refused_by_the_validator_and_by_us() {
                     "{field}: opened an image the validator refuses; read {read:?} gave {:02x?} \
                      where the guest holds {:02x?}",
                     buf,
-                    &data[..16]
+                    populated(0, 16)
                 );
             }
         }
@@ -835,7 +847,7 @@ const INCOMPAT_CORRUPT: u64 = 1 << 1;
 #[test]
 fn a_flagged_image_still_reads_and_no_longer_takes_writes() {
     for (label, bit) in [("corrupt", INCOMPAT_CORRUPT), ("dirty", INCOMPAT_DIRTY)] {
-        let (qcow, data) = populated_qcow2(&format!("flagged-{label}"));
+        let qcow = populated_qcow2(&format!("flagged-{label}"));
 
         // Positive control: unflagged, it reads and writes.
         {
@@ -855,7 +867,7 @@ fn a_flagged_image_still_reads_and_no_longer_takes_writes() {
             r.read_at(65536, &mut buf).unwrap();
             assert_eq!(
                 buf,
-                data[65536..65536 + 4096],
+                populated(65536, 4096),
                 "{label}: the read must be right"
             );
         }
@@ -996,8 +1008,9 @@ fn a_real_backing_chain_still_opens_and_reads_through() {
     let parent = tmp_path("chain-parent");
     let child = tmp_path("chain-child");
 
-    let data: Vec<u8> = (0..(4096 * 4)).map(|i| (i % 251) as u8).collect();
-    std::fs::write(&raw, &data).unwrap();
+    let len = 4096 * 4;
+    let pattern = |i: u64| (i % 251) as u8;
+    write_pattern(&raw, len, pattern);
     qemu_convert_raw_to_qcow2(&raw, &parent);
     assert_qemu(&[
         "create",
@@ -1011,9 +1024,11 @@ fn a_real_backing_chain_still_opens_and_reads_through() {
     ]);
 
     let r = Qcow2Reader::open(&child).expect("a real chain must open");
-    let mut buf = vec![0u8; data.len()];
-    r.read_at(0, &mut buf).unwrap();
-    assert_eq!(buf, data, "the child must read through to its parent");
+    assert_eq!(
+        first_difference(0, len, |at, buf| r.read_at(at, buf).unwrap(), pattern),
+        None,
+        "the child must read through to its parent"
+    );
 
     let _ = std::fs::remove_file(&child);
     let _ = std::fs::remove_file(&parent);
@@ -1028,26 +1043,33 @@ fn salvage_reads_around_a_damaged_qemu_l2_entry() {
 
     let raw = tmp_path("salvage-raw");
     let qcow = tmp_path("salvage-qcow2");
-    let data: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251 + 1) as u8).collect();
-    std::fs::write(&raw, &data).unwrap();
+    let len: u64 = 256 * 1024;
+    let pattern = |i: u64| (i % 251 + 1) as u8;
+    write_pattern(&raw, len, pattern);
     qemu_convert_raw_to_qcow2(&raw, &qcow);
     qemu_check(&qcow);
 
     let cluster = 1u64 << read_be32(&qcow, 20);
     let l2 = first_l2_table_offset(&qcow);
-    assert!(cluster * 2 <= data.len() as u64);
+    assert!(cluster * 2 <= len);
     let entry = read_be64(&qcow, l2);
     assert_ne!(entry, 0);
     patch(&qcow, l2, &(entry | 2).to_be_bytes());
 
     let source = FileDevice::open(&qcow).unwrap();
     let disk = Qcow2Salvage.virtual_disk(&source).unwrap();
-    assert_eq!(disk.size_bytes(), data.len() as u64);
+    assert_eq!(disk.size_bytes(), len);
     assert_eq!(disk.unknown(), [Extent::new(0, cluster)]);
     assert!(disk.read_at(0, &mut [0; 1]).is_err());
-    let mut recovered = vec![0; data.len() - cluster as usize];
-    disk.read_at(cluster, &mut recovered).unwrap();
-    assert_eq!(recovered, data[cluster as usize..]);
+    assert_eq!(
+        first_difference(
+            cluster,
+            len - cluster,
+            |at, buf| disk.read_at(at, buf).unwrap(),
+            pattern
+        ),
+        None
+    );
 
     let _ = std::fs::remove_file(&qcow);
     let _ = std::fs::remove_file(&raw);

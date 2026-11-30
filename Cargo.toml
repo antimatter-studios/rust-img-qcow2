@@ -132,6 +132,14 @@ serde_json = "1"
 #
 # Dev-only: neither reaches a consumer of this crate.
 toml = "1.1.5"
+# DISK IMAGES BELONG ON DISK. The tests' images are files, never bytes held
+# in memory: `fs_core::test_support::FileVolume` (the `test-support`
+# feature) is the family's sparse image file, and the salvage conformance
+# set's source form (`SourceDriver`, `run_sources`, `Overlay`) reads them
+# without a copy. Both are new in 0.5.2. The dependency above stays as it
+# is; this adds the feature for the tests alone, and never reaches a
+# consumer.
+rust-fs-core = { version = "0.5.2", features = ["test-support"] }
 
 [profile.release]
 lto = true
