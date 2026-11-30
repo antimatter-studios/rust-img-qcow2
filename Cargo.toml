@@ -139,7 +139,7 @@ toml = "1.1.5"
 # without a copy. Both are new in 0.5.2. The dependency above stays as it
 # is; this adds the feature for the tests alone, and never reaches a
 # consumer.
-rust-fs-core = { version = "0.5.2", features = ["test-support"] }
+rust-fs-core = { version = "0.5.1", features = ["test-support"] }
 
 [profile.release]
 lto = true
@@ -158,3 +158,7 @@ panic = "unwind"
 name = "cli_write"
 path = "tests/cli_write.rs"
 required-features = ["cli"]
+
+# TEMPORARY: remove when rust-fs-core 0.5.2 is published.
+[patch.crates-io]
+rust-fs-core = { git = "https://github.com/antimatter-studios/rust-fs-core", rev = "b81193d2ea2691f18f01ddec697466332493d03f" }
