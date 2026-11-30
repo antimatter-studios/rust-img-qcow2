@@ -1174,9 +1174,10 @@ fn a_write_past_the_first_l1_entry_lands_in_the_second_l2_table() {
 #[test]
 fn a_zstd_cluster_stops_decoding_at_one_cluster() {
     let path = tmp_path("zstd_bomb");
-    // Sixteen thousand times what a 4 KiB cluster holds.
-    let bomb = vec![0u8; 64 * 1024 * 1024];
-    common::build_compressed_image_of(&path, &bomb, common::Compressor::Zstd);
+    // Sixteen thousand times what a 4 KiB cluster holds, streamed into the
+    // encoder rather than held.
+    let bomb = std::io::Read::take(std::io::repeat(0), 64 * 1024 * 1024);
+    common::build_compressed_image_of(&path, bomb, common::Compressor::Zstd);
 
     let r = Qcow2Reader::open(&path).unwrap();
     let mut buf = vec![0u8; 4096];
@@ -1622,7 +1623,7 @@ fn writing_over_an_out_of_range_compressed_cluster_is_refused_before_any_release
         &compressed_descriptor(len + CLUSTER_SIZE, 1).to_be_bytes(),
     );
 
-    let before = std::fs::read(&path).unwrap();
+    let before = common::FileCopy::of(&path);
     let r = Qcow2Reader::open_rw(&path).unwrap();
     let err = r
         .write_at(0, &[0xAB; 512])
@@ -1645,9 +1646,8 @@ fn writing_over_an_out_of_range_compressed_cluster_is_refused_before_any_release
     // above -- an `Io(UnexpectedEof)` from the seed read -- and the
     // image is still byte-identical. The pair is kept for the
     // reordering it would catch, not for a failure it has caught.
-    let after = std::fs::read(&path).unwrap();
-    assert_eq!(
-        before, after,
+    assert!(
+        before.same_as(&path),
         "the image must be byte-identical after a refused write"
     );
     let _ = std::fs::remove_file(&path);

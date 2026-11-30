@@ -35,7 +35,7 @@ fn virtual_size(image: &Path) -> u64 {
 fn write_refuses_an_input_past_the_virtual_disk_by_its_length() {
     let image = common::tmp_path("cli-past-end");
     common::build_image(&image);
-    let before = std::fs::read(&image).unwrap();
+    let before = common::FileCopy::of(&image);
     let size = virtual_size(&image);
 
     let input = common::tmp_path("cli-past-end-input");
@@ -57,7 +57,7 @@ fn write_refuses_an_input_past_the_virtual_disk_by_its_length() {
         "refused, but not by its length: {stderr}"
     );
     assert!(
-        std::fs::read(&image).unwrap() == before,
+        before.same_as(&image),
         "the refused write changed the image"
     );
 
@@ -84,7 +84,7 @@ fn write_refuses_an_input_past_the_virtual_disk_by_its_length() {
 fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
     let image = common::tmp_path("cli-pipe-past-end");
     common::build_image(&image);
-    let before = std::fs::read(&image).unwrap();
+    let before = common::FileCopy::of(&image);
     let size = virtual_size(&image) as usize;
 
     let mut child = img(&[image.to_str().unwrap(), "write", "--offset", "512"])
@@ -94,8 +94,17 @@ fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
         .spawn()
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
-    // More than fits; the tool may stop reading before all of it is sent.
-    let _ = stdin.write_all(&vec![0xAB; size * 2]);
+    // More than fits; the tool may stop reading before all of it is sent,
+    // so a refused send ends it. Sent a block at a time, never held whole.
+    let block = [0xABu8; 4096];
+    let mut sent = 0;
+    while sent < size * 2 {
+        let want = block.len().min(size * 2 - sent);
+        if stdin.write_all(&block[..want]).is_err() {
+            break;
+        }
+        sent += want;
+    }
     drop(stdin);
     let out = child.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -106,7 +115,7 @@ fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
     );
     assert!(stderr.contains("more than"), "{stderr}");
     assert!(
-        std::fs::read(&image).unwrap() == before,
+        before.same_as(&image),
         "the refused write changed the image"
     );
     let _ = std::fs::remove_file(&image);
@@ -118,13 +127,13 @@ fn write_refuses_a_piped_input_past_the_virtual_disk_before_writing() {
 fn write_refuses_the_image_as_its_own_input() {
     let image = common::tmp_path("cli-self");
     common::build_image(&image);
-    let before = std::fs::read(&image).unwrap();
+    let before = common::FileCopy::of(&image);
     let wrote = write_from_file(&image, "0", &image);
     let stderr = String::from_utf8_lossy(&wrote.stderr);
     assert!(!wrote.status.success(), "an image was written into itself");
     assert!(stderr.contains("is the image being written"), "{stderr}");
     assert!(
-        std::fs::read(&image).unwrap() == before,
+        before.same_as(&image),
         "the refused write changed the image"
     );
     let _ = std::fs::remove_file(&image);

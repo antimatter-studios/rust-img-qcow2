@@ -229,7 +229,7 @@ pub fn build_zstd_compressed_image(path: &Path, pattern: u8) {
 /// parser. See that module's docs.
 pub fn build_compressed_image_with(path: &Path, pattern: u8, compressor: Compressor) {
     let plain = vec![pattern; CLUSTER_SIZE as usize];
-    build_compressed_image_of(path, &plain, compressor);
+    build_compressed_image_of(path, &plain[..], compressor);
 }
 
 /// As [`build_compressed_image_with`], with the plaintext given rather
@@ -239,11 +239,18 @@ pub fn build_compressed_image_with(path: &Path, pattern: u8, compressor: Compres
 /// payload occupies; it says nothing about how much it decodes to. So a
 /// payload that decodes to far more than a cluster is a legal thing to
 /// write down, and this is how a test writes one.
-pub fn build_compressed_image_of(path: &Path, plain: &[u8], compressor: Compressor) {
+///
+/// The plaintext is streamed through the encoder, so a payload of many
+/// mebibytes is never held whole: only what it compresses to is.
+pub fn build_compressed_image_of(
+    path: &Path,
+    mut plain: impl std::io::Read,
+    compressor: Compressor,
+) {
     let compressed = match compressor {
         Compressor::Zlib => {
             let mut enc = DeflateEncoder::new(Vec::new(), Compression::default());
-            enc.write_all(plain).unwrap();
+            std::io::copy(&mut plain, &mut enc).unwrap();
             enc.finish().unwrap()
         }
         Compressor::Zstd => zstd::stream::encode_all(plain, 0).unwrap(),
@@ -501,4 +508,155 @@ pub fn patch(path: &Path, off: u64, bytes: &[u8]) {
         .open(path)
         .unwrap();
     f.write_all_at(bytes, off).unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// DISK IMAGES BELONG ON DISK.
+//
+// A test holds what it is working on at that moment -- a structure, a
+// cluster, a mebibyte -- and never a whole image or a copy of one. libtest
+// runs the tests of a binary at once, so an image held in memory is held
+// once per test in flight. These helpers keep the guest data a test writes,
+// the image it snapshots and the raw output it compares on disk, and walk
+// them a chunk at a time. tests/scripts/test-images-on-disk.sh refuses the
+// in-memory forms coming back.
+// ---------------------------------------------------------------------------
+
+/// The most of an image a helper here holds at once.
+pub const CHUNK: usize = 1 << 20;
+
+/// A new file at `path` of `len` bytes, the byte at each offset being
+/// `pattern(offset)`: guest data generated straight into a file rather than
+/// built in memory and written out.
+pub fn write_pattern(path: &Path, len: u64, pattern: impl Fn(u64) -> u8) {
+    let mut file = File::create(path).unwrap();
+    let mut chunk = vec![0u8; CHUNK.min(len as usize)];
+    let mut at = 0u64;
+    while at < len {
+        let want = CHUNK.min((len - at) as usize);
+        for (i, byte) in chunk[..want].iter_mut().enumerate() {
+            *byte = pattern(at + i as u64);
+        }
+        file.write_all(&chunk[..want]).unwrap();
+        at += want as u64;
+    }
+}
+
+/// The first byte, of the `len` starting at `offset`, where what `read`
+/// returns differs from `pattern`, as `(offset, got, want)`.
+///
+/// `read(at, buf)` fills `buf` from `at`, and is called once per
+/// [`CHUNK`], so a read of up to a mebibyte is the single read it was.
+pub fn first_difference(
+    offset: u64,
+    len: u64,
+    mut read: impl FnMut(u64, &mut [u8]),
+    pattern: impl Fn(u64) -> u8,
+) -> Option<(u64, u8, u8)> {
+    let mut chunk = vec![0u8; CHUNK.min(len as usize)];
+    let mut done = 0u64;
+    while done < len {
+        let want = CHUNK.min((len - done) as usize);
+        let at = offset + done;
+        read(at, &mut chunk[..want]);
+        for (i, &got) in chunk[..want].iter().enumerate() {
+            let here = at + i as u64;
+            if got != pattern(here) {
+                return Some((here, got, pattern(here)));
+            }
+        }
+        done += want as u64;
+    }
+    None
+}
+
+/// [`first_difference`] over the bytes of the file at `path`.
+pub fn file_difference(
+    path: &Path,
+    offset: u64,
+    len: u64,
+    pattern: impl Fn(u64) -> u8,
+) -> Option<(u64, u8, u8)> {
+    let mut file = File::open(path).unwrap();
+    first_difference(
+        offset,
+        len,
+        |at, buf| {
+            file.read_exact_at(buf, at).unwrap_or_else(|e| {
+                panic!(
+                    "read {} bytes at {at} of {}: {e}",
+                    buf.len(),
+                    path.display()
+                )
+            })
+        },
+        pattern,
+    )
+}
+
+/// The `len` bytes at `offset` of the file at `path`: a structure or a
+/// region, at most a [`CHUNK`], never an image.
+pub fn read_region(path: &Path, offset: u64, len: usize) -> Vec<u8> {
+    assert!(
+        len <= CHUNK,
+        "read {len} bytes: a test reads a region, never an image"
+    );
+    let mut buf = vec![0u8; len];
+    File::open(path)
+        .unwrap()
+        .read_exact_at(&mut buf, offset)
+        .unwrap_or_else(|e| panic!("read {len} bytes at {offset} of {}: {e}", path.display()));
+    buf
+}
+
+/// The length of the file at `path`.
+pub fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).unwrap().len()
+}
+
+/// Whether the files at `a` and `b` hold the same bytes, compared a
+/// [`CHUNK`] at a time.
+pub fn same_contents(a: &Path, b: &Path) -> bool {
+    let len = file_len(a);
+    if file_len(b) != len {
+        return false;
+    }
+    let (mut left, mut right) = (File::open(a).unwrap(), File::open(b).unwrap());
+    let size = CHUNK.min(len as usize);
+    let (mut ours, mut theirs) = (vec![0u8; size], vec![0u8; size]);
+    let mut at = 0u64;
+    while at < len {
+        let want = CHUNK.min((len - at) as usize);
+        left.read_exact_at(&mut ours[..want], at).unwrap();
+        right.read_exact_at(&mut theirs[..want], at).unwrap();
+        if ours[..want] != theirs[..want] {
+            return false;
+        }
+        at += want as u64;
+    }
+    true
+}
+
+/// A copy of a file, on disk and removed when dropped: the "before" of a
+/// before-and-after comparison, which is never held in memory.
+pub struct FileCopy(PathBuf);
+
+impl FileCopy {
+    /// A copy of the file at `path` as it is now.
+    pub fn of(path: &Path) -> FileCopy {
+        let copy = tmp_path("copy");
+        std::fs::copy(path, &copy).unwrap_or_else(|e| panic!("copy {}: {e}", path.display()));
+        FileCopy(copy)
+    }
+
+    /// Whether the file at `path` holds exactly what this copy does.
+    pub fn same_as(&self, path: &Path) -> bool {
+        same_contents(&self.0, path)
+    }
+}
+
+impl Drop for FileCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }

@@ -63,7 +63,12 @@ pub const READ_BUDGET: u64 = 1 << 20;
 /// refused; what it may not do is panic, hang, or read somebody else's
 /// memory.
 pub fn walk(image: &[u8]) {
-    let dev: std::sync::Arc<dyn BlockDevice> = std::sync::Arc::new(Bytes(image.to_vec()));
+    walk_device(std::sync::Arc::new(Bytes(image.to_vec())));
+}
+
+/// [`walk`], over an image a device presents: the stable-toolchain gate
+/// reads its cases from the corpus files rather than holding them.
+pub fn walk_device(dev: std::sync::Arc<dyn BlockDevice>) {
     let Ok(reader) = img_qcow2::Qcow2Reader::open_on_device(dev) else {
         return;
     };
