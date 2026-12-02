@@ -12,6 +12,9 @@
 
 #![allow(dead_code)] // not every consumer uses every helper
 
+#[allow(dead_code)]
+pub mod unsynced;
+
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use std::fs::File;

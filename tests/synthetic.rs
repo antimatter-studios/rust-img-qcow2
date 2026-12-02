@@ -235,7 +235,7 @@ fn write_to_allocated_cluster_round_trip() {
 
     // Open RW, overwrite a slice of virt cluster 0 (was 0xAA), flush, close.
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         assert!(r.is_writable());
         r.write_at(64, &[0x11, 0x22, 0x33, 0x44]).unwrap();
         r.flush().unwrap();
@@ -264,7 +264,7 @@ fn write_to_unallocated_cluster_allocates_phase_b() {
     // host cluster, place the payload at offset 200 inside it, and
     // surround it with zeros.
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(4096 + 200, &[0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
         r.flush().unwrap();
     }
@@ -378,7 +378,7 @@ fn write_to_zero_flagged_cluster_allocates_phase_b() {
     // virt cluster 3 has the v3 zero flag set; same allocation path
     // applies.
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(12288, &[0x55; 32]).unwrap();
         r.flush().unwrap();
     }
@@ -406,7 +406,7 @@ fn cross_cluster_write_spanning_alloc_and_unalloc() {
     // attention — the first is overwritten in place, the second is
     // freshly allocated.
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(4090, &[0x77u8; 12]).unwrap();
         r.flush().unwrap();
     }
@@ -496,7 +496,7 @@ fn write_into_unallocated_l1_entry_allocates_l2_table() {
     // splice in the payload.
     let virt_target = 2u64 * 1024 * 1024;
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(virt_target, &[0xCDu8; 32]).unwrap();
         r.flush().unwrap();
     }
@@ -563,7 +563,7 @@ fn write_grows_refcount_block() {
     }
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         // virt cluster 1 is unallocated — write triggers allocation,
         // which now succeeds via refcount-block growth.
         r.write_at(4096 + 100, &[0xAB, 0xCD, 0xEF]).unwrap();
@@ -610,7 +610,7 @@ fn write_to_compressed_cluster_decompresses_and_replaces() {
     // Original cluster reads as 0xCC throughout. After writing 0x11 bytes
     // at offset 100..116, the read should see 0xCC except at that slice.
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(100, &[0x11u8; 16]).unwrap();
         r.flush().unwrap();
     }
@@ -648,7 +648,7 @@ fn write_past_end_errors_with_out_of_bounds() {
     let path = tmp_path("write_oob");
     build_image(&path);
 
-    let r = Qcow2Reader::open_rw(&path).unwrap();
+    let r = common::unsynced::open_rw_unsynced(&path);
     // VIRT_SIZE = 16384; write at the very end + 1.
     match r.write_at(VIRT_SIZE - 8, &[0x11u8; 16]) {
         Err(img_qcow2::Error::OutOfBounds { .. }) => {}
@@ -665,7 +665,7 @@ fn open_rw_then_read_through_fs_core_blockdevice() {
     let path = tmp_path("rw_fs_core");
     build_image(&path);
 
-    let r = Qcow2Reader::open_rw(&path).unwrap();
+    let r = common::unsynced::open_rw_unsynced(&path);
     assert!(BlockDevice::is_writable(&r));
 
     // Trait surface should let us write + read identically to inherent.
@@ -785,7 +785,7 @@ fn write_to_shared_cluster_clones_via_cow() {
     let original_l2 = read_l2_entry_0(&path);
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(64, &[0x11, 0x22, 0x33, 0x44]).unwrap();
         r.flush().unwrap();
     }
@@ -829,7 +829,7 @@ fn a_shared_data_cluster_is_not_written_in_place() {
     clear_copied_l2_entry_0(&path);
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(64, &[0x11, 0x22, 0x33, 0x44]).unwrap();
         r.flush().unwrap();
     }
@@ -860,7 +860,7 @@ fn the_live_view_sees_a_cow_write() {
     clear_copied_l2_entry_0(&path);
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(64, &[0x11, 0x22, 0x33, 0x44]).unwrap();
         r.flush().unwrap();
     }
@@ -1045,7 +1045,7 @@ fn allocator_refuses_the_header_cluster() {
             .unwrap();
     }
 
-    let r = Qcow2Reader::open_rw(&path).unwrap();
+    let r = common::unsynced::open_rw_unsynced(&path);
 
     // Writing into an unallocated virtual cluster forces an allocation.
     let err = r
@@ -1092,7 +1092,7 @@ fn a_non_u16_refcount_width_is_refused_rather_than_mis_walked() {
         f.write_all_at(&3u32.to_be_bytes(), 96).unwrap();
     }
 
-    let r = Qcow2Reader::open_rw(&path).unwrap();
+    let r = common::unsynced::open_rw_unsynced(&path);
     // Virt cluster 1 is unallocated, so writing to it must allocate.
     let err = r.write_at(4096, &[0x77; 16]).unwrap_err();
     let msg = err.to_string();
@@ -1141,7 +1141,7 @@ fn a_write_past_the_first_l1_entry_lands_in_the_second_l2_table() {
     build_two_l1_entry_image(&path);
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(2 * 1024 * 1024 + 16, &[0x5A; 8]).unwrap();
         r.flush().unwrap();
     }
@@ -1234,7 +1234,7 @@ fn a_table_claiming_more_than_the_image_is_refused_by_name() {
         let path = tmp_path("oversized_refcount_table");
         build_image(&path);
         patch_header_u32(&path, 56, 0x0010_0000);
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         // Virtual cluster 1 has no L2 entry in this fixture, so writing
         // to it has to allocate.
         let why = format!("{:?}", r.write_at(CLUSTER_SIZE, &[0xEE; 512]).err());
@@ -1426,7 +1426,7 @@ fn a_shared_l2_table_is_copied_before_it_is_written_into() {
     let data_before = raw_bytes(&path, DATA0_OFFSET, CLUSTER_SIZE as usize);
 
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         r.write_at(0, &[0xEEu8; 64]).unwrap();
         r.flush().unwrap();
     }
@@ -1624,7 +1624,7 @@ fn writing_over_an_out_of_range_compressed_cluster_is_refused_before_any_release
     );
 
     let before = common::FileCopy::of(&path);
-    let r = Qcow2Reader::open_rw(&path).unwrap();
+    let r = common::unsynced::open_rw_unsynced(&path);
     let err = r
         .write_at(0, &[0xAB; 512])
         .expect_err("the write must be refused rather than releasing a cluster it invented");
@@ -1694,7 +1694,7 @@ fn the_status_of_an_out_of_range_compressed_cluster_is_refused_without_reading_i
 /// Counts the bytes written through a device, so a test can say how much
 /// metadata a write carried.
 struct CountingWrites {
-    inner: fs_core::FileDevice,
+    inner: common::unsynced::Unsynced,
     written: std::sync::atomic::AtomicU64,
     /// Every read as `(offset, len)`, so a test can say what was re-read.
     reads: std::sync::Mutex<Vec<(u64, usize)>>,
@@ -1753,7 +1753,7 @@ fn an_allocating_write_writes_back_only_the_metadata_it_changes() {
     build_image(&path);
 
     let dev = std::sync::Arc::new(CountingWrites {
-        inner: fs_core::FileDevice::open_rw(&path).unwrap(),
+        inner: common::unsynced::Unsynced::open(path.as_ref()).unwrap(),
         written: std::sync::atomic::AtomicU64::new(0),
         reads: std::sync::Mutex::new(Vec::new()),
     });
@@ -1813,7 +1813,7 @@ fn a_second_allocation_resumes_where_the_first_left_off() {
     }
 
     let dev = std::sync::Arc::new(CountingWrites {
-        inner: fs_core::FileDevice::open_rw(&path).unwrap(),
+        inner: common::unsynced::Unsynced::open(path.as_ref()).unwrap(),
         written: std::sync::atomic::AtomicU64::new(0),
         reads: std::sync::Mutex::new(Vec::new()),
     });
@@ -1862,7 +1862,7 @@ fn a_freed_cluster_behind_the_allocation_cursor_is_reused() {
     build_compressed_image(&path, 0xCC);
     let compressed_host = CLUSTER_SIZE * 3;
     {
-        let r = Qcow2Reader::open_rw(&path).unwrap();
+        let r = common::unsynced::open_rw_unsynced(&path);
         // Replaces compressed cluster 3 with a fresh one and frees 3.
         r.write_at(0, &[0x11u8; 16]).unwrap();
         // Virt cluster 1 is unallocated: this allocation should take 3.
