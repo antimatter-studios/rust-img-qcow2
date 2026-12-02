@@ -31,6 +31,8 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WRAPPERS=(
     # Forwards to a FileDevice, counting what passes through.
     'tests/synthetic.rs:CountingWrites'
+    # Forwards to a FileDevice, counting the saves and not making them.
+    'tests/common/unsynced.rs:Unsynced'
     # A fixture file whose reads fail over unreadable extents.
     'tests/salvage.rs:Image'
     # A corpus file with the bytes a mutation changed laid over it.
