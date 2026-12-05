@@ -2,6 +2,9 @@
 name = "rust-img-qcow2"
 version = "0.6.1"
 edition = "2021"
+# One integration test program, tests/main.rs (rust-fs-core#544). The
+# targets declared on their own below are the exceptions, each with its reason.
+autotests = false
 license = "MIT"
 description = "Pure-Rust QCOW2 reader. Exposes a Rust API and a C ABI suitable for FFI from C/C++/Go/Swift."
 repository = "https://github.com/antimatter-studios/rust-img-qcow2"
@@ -68,6 +71,20 @@ qemu-validation = []
 # feature takes the target out of that run, so the line is absent rather
 # than green. tests/feature_gated_targets.rs holds every feature-gated test
 # target to this. See #50.
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+# chores.yml runs this contract check on its own (`--test header_names_the_built_library`).
+[[test]]
+name = "header_names_the_built_library"
+path = "tests/header_names_the_built_library.rs"
+
+# The replay installs a process-wide panic hook and exits on a hung decoder.
+[[test]]
+name = "fuzz_decoders"
+path = "tests/fuzz_decoders.rs"
+
 [[test]]
 name = "qemu_validation"
 path = "tests/qemu_validation.rs"

@@ -219,3 +219,50 @@ fn a_crate_level_feature_gate_is_read_or_refused() {
         );
     }
 }
+
+/// `autotests = false` (rust-fs-core#544): a `tests/*.rs` file is compiled
+/// only if tests/main.rs declares it as a module or Cargo.toml gives it its
+/// own `[[test]]`. A file that is neither would never run, and nothing
+/// would say so.
+#[test]
+fn every_test_file_is_compiled() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .expect("Cargo.toml parses as TOML");
+    let targets: Vec<String> = manifest
+        .get("test")
+        .and_then(toml::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.get("path").and_then(toml::Value::as_str))
+        .map(str::to_string)
+        .collect();
+    assert!(
+        targets.iter().any(|p| p == "tests/main.rs"),
+        "Cargo.toml has no [[test]] for tests/main.rs: {targets:?}"
+    );
+    let main = std::fs::read_to_string(root.join("tests/main.rs")).unwrap();
+    let modules: Vec<&str> = main
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("mod ")?.strip_suffix(';'))
+        .collect();
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(root.join("tests")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let relative = format!("tests/{stem}.rs");
+        if !targets.contains(&relative) && !modules.contains(&stem.as_str()) {
+            missing.push(relative);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "never compiled: {missing:?}; declare each as `mod <name>;` in tests/main.rs \
+         or give it a [[test]] in Cargo.toml"
+    );
+}
