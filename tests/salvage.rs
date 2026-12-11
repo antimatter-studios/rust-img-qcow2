@@ -12,10 +12,12 @@ use fs_core::layers::conformance::salvage::{
     run_sources, DamagedSource, Evidence, Overlay, SourceDriver,
 };
 use fs_core::layers::{DamageKind, Extent, SalvageError};
-use fs_core::test_support::{FileVolume, CHUNK};
-use fs_core::{BlockRead, ReadOnlyDevice};
+use fs_core::test_support::{FileVolume, ImageDevice};
+use fs_core::{BlockDevice, BlockRead, ReadOnlyDevice};
 use img_qcow2::{salvage::Qcow2Salvage, Qcow2Reader};
 
+/// How much of the guest one read asks for when the whole of it is checked.
+const CHUNK: usize = 64 * 1024;
 const CLUSTER: usize = 512;
 const L1_SPAN: usize = 64 * CLUSTER;
 const VIRTUAL: usize = L1_SPAN + 4 * CLUSTER;
@@ -29,8 +31,14 @@ const REFCOUNTS: usize = 7 * CLUSTER;
 /// The healthy image's length: it ends with the refcount block.
 const IMAGE: usize = REFCOUNTS + CLUSTER;
 
-/// A fixture image in a file of its own, removed when dropped.
-struct Fixture(FileVolume);
+/// A fixture image in a sparse file of its own, beside the test executable
+/// (a disk-backed directory, never tmpfs), removed when the last handle on it
+/// closes.
+struct Fixture {
+    volume: FileVolume,
+    writer: ImageDevice,
+    len: u64,
+}
 
 impl Fixture {
     /// The healthy image.
@@ -41,7 +49,20 @@ impl Fixture {
     /// The healthy image in a file of `len` bytes: cut short when `len` is
     /// below [`IMAGE`], with zeros after it when above.
     fn healthy_in(len: u64) -> Self {
-        let fixture = Fixture(FileVolume::new("qcow2-salvage", len));
+        let root = std::env::current_exe()
+            .expect("locate the test executable")
+            .parent()
+            .expect("the test executable has a parent directory")
+            .to_owned();
+        let volume = FileVolume::new_sparse(&root, len).expect("create the fixture image");
+        let writer = volume
+            .open_device()
+            .expect("open the fixture image to write");
+        let fixture = Fixture {
+            volume,
+            writer,
+            len,
+        };
         fixture.put(0, b"QFI\xfb");
         fixture.put32(4, 3);
         fixture.put32(20, 9);
@@ -67,10 +88,12 @@ impl Fixture {
     /// Writes `bytes` at `offset`, keeping only what falls inside the file,
     /// so the same writes build a whole image and one cut short.
     fn put(&self, offset: usize, bytes: &[u8]) {
-        let len = self.0.len() as usize;
+        let len = self.len as usize;
         let end = (offset + bytes.len()).min(len);
         if offset < end {
-            self.0.write(offset as u64, &bytes[..end - offset]);
+            self.writer
+                .write_at(offset as u64, &bytes[..end - offset])
+                .expect("write the fixture image");
         }
     }
 
@@ -82,9 +105,18 @@ impl Fixture {
         self.put(offset, &value.to_be_bytes());
     }
 
+    /// The file, read through a handle of its own.
+    fn read_only(&self) -> Arc<dyn BlockRead> {
+        Arc::new(
+            self.volume
+                .open_read()
+                .expect("open the fixture image to read"),
+        )
+    }
+
     /// The file as a source, with nothing unreadable yet.
     fn image(&self) -> Image {
-        Image::new(self.0.read_only())
+        Image::new(self.read_only())
     }
 }
 
@@ -177,7 +209,7 @@ impl SourceDriver for Qcow2 {
     }
 
     fn healthy(&self) -> Arc<dyn BlockRead> {
-        self.healthy.0.read_only()
+        self.healthy.read_only()
     }
 
     fn damaged(&self, healthy: &Arc<dyn BlockRead>) -> Vec<DamagedSource> {
