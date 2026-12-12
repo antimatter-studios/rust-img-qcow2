@@ -42,6 +42,7 @@ States:
 | Any other unknown incompatible bit or compression type | Refused | 0.2.0 | | `src/header.rs` unit tests |
 | Reading an internal snapshot's own view | Not supported | | | |
 | Fuzzed header and mapping parsers | Supported | 0.5.0 | | `fuzz_decoders.rs` |
+| Salvage of the active image from readable L1 and L2 entries, with unknown guest ranges | Supported | 0.7.0 (#172) | rust-fs-core#526 | `salvage.rs`, `qemu_validation.rs` |
 
 ## Writing
 
