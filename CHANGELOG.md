@@ -10,6 +10,29 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-12
+
+### Added
+
+- `img_qcow2::salvage::Qcow2Salvage` rebuilds the active virtual disk from
+  readable L1 and L2 entries. It reports damaged metadata and exposes a
+  read-only disk that lists and refuses unknown guest ranges, while still
+  returning readable data and known sparse zeros.
+
+### Changed
+
+- Builds against the published rust-fs-core 0.5.2 from crates.io instead of a git revision of it.
+
+### Removed
+
+- The `inspect` example, which listed an image's partitions, is gone. It
+  needed `rust-disk-partitions`, which builds only against `rust-fs-core`
+  0.3, and one program cannot link that beside 0.5.
+
+### Fixed
+
+- Piped writes are staged in a private temporary file before image writes begin. The command still refuses oversized input before it writes, and it streams the validated payload in fixed-size chunks. The staging volume needs free space for the pipe data.
+
 ## [0.6.1] — 2026-10-11
 
 ### Added
@@ -373,7 +396,8 @@ pull request; a release gathers them into a section here.
 
 - `am-fs-core` and `am-partitions` dependencies move to 0.2.
 
-[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.5.1...v0.5.2
