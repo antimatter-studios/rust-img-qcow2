@@ -1,6 +1,6 @@
 [package]
 name = "rust-img-qcow2"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2021"
 # One integration test program, tests/main.rs (rust-fs-core#544). The
 # targets declared on their own below are the exceptions, each with its reason.
@@ -109,7 +109,8 @@ ruzstd = "0.8"
 # held. Cargo.lock now names the one this repository was tested with. To
 # build against an unreleased core, override it locally with
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
-rust-fs-core = { version = "0.5.2", features = ["layers"] }
+# The C API uses the shared device handle and error functions.
+rust-fs-core = { version = "0.7.1", features = ["ffi", "layers"] }
 serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-qcow2` target above). No derive: the builder API keeps the tool's
@@ -158,7 +159,7 @@ toml = "1.1.5"
 # without a copy. Both are new in 0.5.2. The dependency above stays as it
 # is; this adds the feature for the tests alone, and never reaches a
 # consumer.
-rust-fs-core = { version = "0.5.2", features = ["test-support"] }
+rust-fs-core = { version = "0.7.1", features = ["test-support"] }
 
 [profile.release]
 lto = true
