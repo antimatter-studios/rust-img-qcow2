@@ -387,7 +387,7 @@ dependencies = [
 
 [[package]]
 name = "rust-img-qcow2"
-version = "0.8.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "flate2",
