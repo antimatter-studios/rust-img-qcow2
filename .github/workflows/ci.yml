@@ -118,10 +118,12 @@ jobs:
       # provisioned from that sentence. rust-partitions used to be
       # checked out below and is not any more. See #69, and
       # tests/siblings_the_contract_promises.rs.
+      # 9ef5c0d carries scripts/check-c-abi-symbols.sh (#653); this job is
+      # the one step that runs it.
       - uses: actions/checkout@v4
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: b81193d2ea2691f18f01ddec697466332493d03f
+          ref: 9ef5c0d03ce862a874ccbfc6b28306d3255df0ba
           path: rust-fs-core
       - uses: dtolnay/rust-toolchain@stable
         with:
