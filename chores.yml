@@ -189,7 +189,9 @@ tasks:
       # date" without touching the network when it is. It runs here rather
       # than in the consumer because the triple is ours.
       - 'rustup target add {{.TRIPLE}}'
-      - 'cargo build --release --target {{.TRIPLE}}'
+      - 'cargo build --release --target {{.TRIPLE}} --features ffi'
+      # The C ABI is in the library that was BUILT, not only in the header (#187).
+      - 'bash scripts/check-c-abi-symbols.sh target/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a include/{{.LIBNAME}}.h ../rust-fs-core/include/fs_core.h'
       - 'mkdir -p "{{.OUT}}/include"'
       - 'cp target/{{.TRIPLE}}/release/lib{{.LIBNAME}}.a "{{.OUT}}/lib{{.LIBNAME}}.a"'
       - 'cp include/{{.LIBNAME}}.h "{{.OUT}}/include/{{.LIBNAME}}.h"'
@@ -233,7 +235,7 @@ tasks:
     # Do not add `--release` here; tests/ci_profile.rs refuses a
     # workflow with no such run, and the reason is the same one.
     cmds:
-      - 'EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh "test (debug)" debug 420 28000 -- cargo test --locked --all-targets --features cli'
+      - 'EXPECT_OVERFLOW_CHECKS=1 bash ../rust-fs-core/scripts/tier.sh "test (debug)" debug 420 28000 -- cargo test --locked --all-targets --features cli,ffi'
       - 'bash ../rust-fs-core/scripts/test-floor.sh debug 225'
 
   test:release:
@@ -244,8 +246,8 @@ tasks:
     # reason. See the long note in .github/workflows/ci.yml on the
     # `test-release` job, and #98.
     cmds:
-      - 'cargo test --locked --release --all-targets --features cli --no-run'
-      - 'bash ../rust-fs-core/scripts/tier.sh "test (release)" release 420 28000 -- cargo test --locked --release --all-targets --features cli'
+      - 'cargo test --locked --release --all-targets --features cli,ffi --no-run'
+      - 'bash ../rust-fs-core/scripts/tier.sh "test (release)" release 420 28000 -- cargo test --locked --release --all-targets --features cli,ffi'
       - 'bash ../rust-fs-core/scripts/test-floor.sh release 225'
 
   test:qemu:
@@ -360,7 +362,7 @@ tasks:
       - tests/scripts/test-no-consumer-names.sh
       - tests/scripts/test-images-on-disk.sh
       - cargo fmt --check
-      - cargo clippy --locked --all-targets --features cli -- -D warnings
+      - cargo clippy --locked --all-targets --features cli,ffi -- -D warnings
 
   check:semver:
     desc: Refuse a public-API break the version in Cargo.toml does not declare

@@ -9,11 +9,13 @@
 //!
 //! Implements [`fs_core::BlockRead`] so any consumer that takes a
 //! `BlockRead` (partition probe, fs driver, slice adapter) can drive a
-//! `Qcow2Reader` directly. The C ABI in [`capi`] returns a
-//! [`fs_core::ffi::FsCoreDevice`] handle for the same reason.
+//! `Qcow2Reader` directly. The C ABI in `capi`, built
+//! under the `ffi` feature, returns a `fs_core::ffi::FsCoreDevice`
+//! handle for the same reason.
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(feature = "ffi")]
 pub mod capi;
 pub mod error;
 pub mod header;

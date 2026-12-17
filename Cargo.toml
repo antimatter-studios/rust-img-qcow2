@@ -64,6 +64,11 @@ cli = ["dep:clap", "dep:tempfile", "rust-fs-core/cli"]
 # in a dedicated job. qemu-img is invoked as a subprocess only — never
 # linked, never bundled into our release artifacts.
 qemu-validation = []
+# The C ABI: src/capi.rs and rust-fs-core's `ffi` module beneath it. Off by
+# default, so a Rust crate depending on this one never compiles a second
+# copy of core's `#[no_mangle]` symbols (rust-fs-core#639, #641; #187).
+# `chore staticlib` and the test tiers ask for it by name.
+ffi = ["rust-fs-core/ffi"]
 
 # Without the feature `tests/qemu_validation.rs` compiles to an empty
 # binary, and `cargo test --all-targets` ran it and printed `test result:
@@ -109,8 +114,9 @@ ruzstd = "0.8"
 # held. Cargo.lock now names the one this repository was tested with. To
 # build against an unreleased core, override it locally with
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
-# The C API uses the shared device handle and error functions.
-rust-fs-core = { version = "0.7.1", features = ["ffi", "layers"] }
+# The C API uses the shared device handle and error functions. Core's `ffi`
+# is turned on by this crate's own `ffi` feature, never here (#187).
+rust-fs-core = { version = "0.7.1", features = ["layers"] }
 serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-qcow2` target above). No derive: the builder API keeps the tool's
