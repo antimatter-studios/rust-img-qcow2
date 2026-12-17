@@ -145,7 +145,7 @@ jobs:
         working-directory: rust-img-qcow2
         run: |
           core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
-          bash scripts/check-c-abi-symbols.sh target/debug/libimg_qcow2.a include/img_qcow2.h "$core_h"
+          bash ../rust-fs-core/scripts/check-c-abi-symbols.sh target/debug/libimg_qcow2.a include/img_qcow2.h "$core_h"
       - name: test
         working-directory: rust-img-qcow2
         # QUIET BY DEFAULT: the whole run goes to tmp/logs/debug.log and is
