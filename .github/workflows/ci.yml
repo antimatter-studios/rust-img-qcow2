@@ -118,10 +118,12 @@ jobs:
       # provisioned from that sentence. rust-partitions used to be
       # checked out below and is not any more. See #69, and
       # tests/siblings_the_contract_promises.rs.
+      # 9ef5c0d carries scripts/check-c-abi-symbols.sh (#653); this job is
+      # the one step that runs it.
       - uses: actions/checkout@v4
         with:
           repository: antimatter-studios/rust-fs-core
-          ref: b81193d2ea2691f18f01ddec697466332493d03f
+          ref: 9ef5c0d03ce862a874ccbfc6b28306d3255df0ba
           path: rust-fs-core
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -145,7 +147,7 @@ jobs:
         working-directory: rust-img-qcow2
         run: |
           core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
-          bash scripts/check-c-abi-symbols.sh target/debug/libimg_qcow2.a include/img_qcow2.h "$core_h"
+          bash ../rust-fs-core/scripts/check-c-abi-symbols.sh target/debug/libimg_qcow2.a include/img_qcow2.h "$core_h"
       - name: test
         working-directory: rust-img-qcow2
         # QUIET BY DEFAULT: the whole run goes to tmp/logs/debug.log and is
