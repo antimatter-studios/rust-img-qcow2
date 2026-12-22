@@ -36,8 +36,8 @@ plan_is pull_request_target full "$FULL"
 plan_is "" full "$FULL"
 plan_is some_future_event full "$FULL"
 
-JOBS="changes test test-32bit test-release fmt qemu-validation cli semver standalone"
-FULL_ONLY_JOBS="test-32bit test-release qemu-validation cli standalone"
+JOBS="changes test test-32bit test-release fmt qemu-validation cli cli-windows-x86_64 cli-windows-arm64 semver standalone"
+FULL_ONLY_JOBS="test-32bit test-release qemu-validation cli cli-windows-x86_64 cli-windows-arm64 standalone"
 
 verdict_is() { # want(pass|fail) label profile code results
     local want="$1" label="$2" status
@@ -61,7 +61,7 @@ results() { # job=result overrides on top of every job succeeding
     printf '%s' "$out"
 }
 
-QUICK_SKIPS=(test-32bit=skipped test-release=skipped qemu-validation=skipped cli=skipped standalone=skipped)
+QUICK_SKIPS=(test-32bit=skipped test-release=skipped qemu-validation=skipped cli=skipped cli-windows-x86_64=skipped cli-windows-arm64=skipped standalone=skipped)
 
 verdict_is pass "full profile, every job succeeded" full true "$(results)"
 verdict_is pass "quick profile, every job succeeded" quick true "$(results)"
