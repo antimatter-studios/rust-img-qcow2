@@ -31,12 +31,14 @@ check() {
 
 # jq_check DESCRIPTION [JQ-OPTION...] FILTER FILE: ok if jq -e FILTER holds
 # for FILE. Options go to jq before the filter (`--slurpfile q other.json`).
+# FILE is read on stdin, so bash opens it: a Windows jq cannot open the /proc
+# path that <(...) is there.
 jq_check() {
     local what="$1"
     shift
     local file="${@: -1}" filter="${@: -2:1}"
     local options=("${@:1:$#-2}")
-    if jq -e ${options[@]+"${options[@]}"} "$filter" "$file" >/dev/null 2>&1; then
+    if jq -e ${options[@]+"${options[@]}"} "$filter" <"$file" >/dev/null 2>&1; then
         ok
     else
         fail "$what: jq -e '$filter' is false for: $(head -c 2000 "$file")"
