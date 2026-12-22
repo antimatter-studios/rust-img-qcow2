@@ -10,6 +10,27 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-22
+
+### Added
+
+- Releases carry the command-line tool for Windows, as `windows-x86_64` and `windows-arm64` zips.
+
+### Changed
+
+- **The C ABI symbol check is rust-fs-core's, run in place** (#651). `chore staticlib` and CI call `../rust-fs-core/scripts/check-c-abi-symbols.sh`, so this repository keeps no copy of the script or its guard.
+
+- **The C ABI is behind an `ffi` feature, off by default** (#187). `capi`
+  and rust-fs-core's `ffi` module beneath it compile only with
+  `features = ["ffi"]`, so a Rust crate that depends on this one no longer
+  links a second copy of core's `fs_core_*` symbols. A consumer of the C
+  ABI (the static library and `include/img_qcow2.h`) must now ask for
+  `ffi`; `chore staticlib` does.
+
+### Fixed
+
+- On Windows, `img.qcow2 write` refuses the image as its own input, as it already does elsewhere, instead of writing it.
+
 ## [0.8.0] — 2026-12-16
 
 ### Changed
@@ -405,7 +426,8 @@ pull request; a release gathers them into a section here.
 
 - `am-fs-core` and `am-partitions` dependencies move to 0.2.
 
-[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.0...v0.6.1

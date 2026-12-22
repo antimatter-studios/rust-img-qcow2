@@ -1,6 +1,6 @@
 [package]
 name = "rust-img-qcow2"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 # One integration test program, tests/main.rs (rust-fs-core#544). The
 # targets declared on their own below are the exceptions, each with its reason.
