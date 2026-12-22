@@ -393,6 +393,7 @@ dependencies = [
  "flate2",
  "rust-fs-core",
  "ruzstd",
+ "same-file",
  "saphyr",
  "serde",
  "serde_json",
