@@ -140,6 +140,14 @@ clap = { version = "4.5", optional = true, default-features = false, features = 
 # reaches a consumer of this crate. Same version as the siblings, so the
 # copies of this guard stay one answer rather than several.
 saphyr = "0.0.12"
+# Partition probe + FS sniff, used by the `inspect` example to demonstrate
+# the qcow2 -> partitions -> sniff stack.
+#
+# FROM THE REGISTRY, NOT A SIBLING CHECKOUT: tests/siblings_the_contract_promises.rs
+# refuses any path dependency on a sibling chores.yml does not declare.
+# 0.9.0 depends on rust-fs-core ^0.7.2, so it resolves the same core as this
+# crate and one program links only one copy of every fs_core_* symbol (#173).
+rust-disk-partitions = "0.9.0"
 # Zstd encoder used only by the synthetic-image test harness to build
 # fixture clusters; never linked into the runtime crate.
 zstd = "0.13"
