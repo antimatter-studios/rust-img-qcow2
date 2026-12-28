@@ -1889,3 +1889,194 @@ fn a_freed_cluster_behind_the_allocation_cursor_is_reused() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+// ---------------------------------------------------------------------------
+// Security audit regressions: backing-path confinement and refcount_order.
+// ---------------------------------------------------------------------------
+
+fn unique_security_dir(tag: &str) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "qcow2_security_{}_{}_{tag}",
+        std::process::id(),
+        stamp
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A child image is allowed to name its backing file relative to its own
+/// directory, never by an absolute host path.
+#[test]
+fn an_absolute_backing_path_is_refused() {
+    let dir = unique_security_dir("absolute");
+    let parent = dir.join("parent.qcow2");
+    let child = dir.join("child.qcow2");
+    build_image(&parent);
+    build_child_with_backing(&child, parent.to_str().unwrap(), &[]);
+
+    let err = match Qcow2Reader::open(&child) {
+        Ok(_) => panic!("an absolute backing path was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("backing-file path"),
+        "expected a backing-path refusal, got: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `../` may not walk out of the directory holding the child image.
+#[test]
+fn a_backing_path_escaping_the_image_directory_is_refused() {
+    let dir = unique_security_dir("escape");
+    let parent = std::env::temp_dir().join(format!(
+        "qcow2_security_escape_parent_{}_{}.qcow2",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let child = dir.join("child.qcow2");
+    build_image(&parent);
+    let backing = format!("../{}", parent.file_name().unwrap().to_string_lossy());
+    build_child_with_backing(&child, &backing, &[]);
+
+    let err = match Qcow2Reader::open(&child) {
+        Ok(_) => panic!("a backing path escaping the image directory was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("escapes"),
+        "expected an escape refusal, got: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&parent);
+}
+
+/// A backing file must be a regular file. A directory is rejected before
+/// the clone tries to parse it as an image.
+#[test]
+fn a_directory_backing_file_is_refused() {
+    let dir = unique_security_dir("directory");
+    let backing_dir = dir.join("not-an-image");
+    std::fs::create_dir_all(&backing_dir).unwrap();
+    let child = dir.join("child.qcow2");
+    build_child_with_backing(&child, "not-an-image", &[]);
+
+    let err = match Qcow2Reader::open(&child) {
+        Ok(_) => panic!("a directory backing file was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        err.contains("regular file"),
+        "expected a non-regular-file refusal, got: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A FIFO backing file must be rejected by metadata before it is opened,
+/// so the reader never blocks waiting for a writer.
+#[cfg(unix)]
+#[test]
+fn a_fifo_backing_file_is_refused_without_blocking() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" {
+        fn mkfifo(path: *const std::ffi::c_char, mode: u32) -> i32;
+    }
+
+    let dir = unique_security_dir("fifo");
+    let fifo = dir.join("backing.fifo");
+    let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+    // SAFETY: c_fifo is a valid NUL-terminated path and survives the call.
+    let rc = unsafe { mkfifo(c_fifo.as_ptr(), 0o600) };
+    assert_eq!(rc, 0, "mkfifo failed: {}", std::io::Error::last_os_error());
+    let child = dir.join("child.qcow2");
+    build_child_with_backing(&child, "backing.fifo", &[]);
+
+    let writer_path = fifo.clone();
+    let writer = std::thread::spawn(move || {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&writer_path) {
+            let _ = f.write_all(&[0u8; 16]);
+        }
+    });
+    // If the fixed reader rejects the FIFO without opening it, the writer
+    // is still waiting for a reader; this detached opener lets it finish.
+    let opener_path = fifo.clone();
+    let _opener = std::thread::spawn(move || {
+        use std::io::Read;
+        if let Ok(mut f) = std::fs::File::open(&opener_path) {
+            let mut buf = [0u8; 16];
+            let _ = f.read(&mut buf);
+        }
+    });
+
+    let started = Instant::now();
+    let err = match Qcow2Reader::open(&child) {
+        Ok(_) => panic!("a FIFO backing file was accepted"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "opening a FIFO backing file blocked for {:?}",
+        started.elapsed()
+    );
+    assert!(
+        err.contains("regular file"),
+        "expected a non-regular-file refusal, got: {err}"
+    );
+    // In the fixed path this pairs with the writer's blocked open; in the
+    // buggy path it is already finished. Either way joining is bounded.
+    if started.elapsed() < Duration::from_secs(1) {
+        let _ = writer.join();
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `refcount_order` is a 3-bit field in the format (0..=6). Values that
+/// do not fit must be refused during header parsing, before any shift.
+#[test]
+fn an_out_of_range_refcount_order_is_refused_cleanly() {
+    use img_qcow2::Header;
+    for bad in [7u32, 31, 32, u32::MAX] {
+        let path = tmp_path(&format!("refcount_order_bad_{bad}"));
+        build_image(&path);
+        patch(&path, 96, &bad.to_be_bytes());
+
+        let err = match Qcow2Reader::open(&path) {
+            Ok(_) => panic!("refcount_order {bad} was accepted"),
+            Err(e) => e.to_string(),
+        };
+        assert!(
+            err.contains("refcount_order"),
+            "refcount_order {bad}: expected a clean range refusal, got: {err}"
+        );
+
+        let mut bytes = vec![0u8; 112];
+        bytes[0..4].copy_from_slice(&QCOW2_MAGIC.to_be_bytes());
+        bytes[4..8].copy_from_slice(&3u32.to_be_bytes());
+        bytes[20..24].copy_from_slice(&12u32.to_be_bytes());
+        bytes[24..32].copy_from_slice(&VIRT_SIZE.to_be_bytes());
+        bytes[36..40].copy_from_slice(&1u32.to_be_bytes());
+        bytes[96..100].copy_from_slice(&bad.to_be_bytes());
+        bytes[100..104].copy_from_slice(&104u32.to_be_bytes());
+        assert!(
+            Header::parse(&bytes).is_err(),
+            "Header::parse accepted refcount_order {bad}"
+        );
+
+        let _ = std::fs::remove_file(&path);
+    }
+}
