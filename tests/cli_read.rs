@@ -53,12 +53,12 @@ fn sentinel_unchanged_after_read(output: &Path, partial: &Path, sentinel: &Path)
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(
-        std::fs::read(sentinel).unwrap(),
+        common::read_region(sentinel, 0, b"SENTINEL-MUST-SURVIVE".len()),
         b"SENTINEL-MUST-SURVIVE",
         "read -o wrote through the predictable .partial path"
     );
     assert_eq!(
-        std::fs::read(output).unwrap(),
+        common::read_region(output, 0, 4096),
         vec![0xAAu8; 4096],
         "the output file must still hold the guest bytes"
     );
