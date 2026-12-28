@@ -925,7 +925,15 @@ impl Qcow2Reader {
     /// `a_non_u16_refcount_width_is_refused_rather_than_mis_walked`.
     fn refcount_entries_per_block(&self) -> Result<u64> {
         let refcount_bits = if self.header.version >= 3 {
-            1u32 << self.header.refcount_order
+            let order = self.header.refcount_order;
+            if order > 6 {
+                return Err(Error::Corrupt(
+                    "refcount_order out of range (must be 0..=6)",
+                ));
+            }
+            1u32.checked_shl(order).ok_or(Error::Corrupt(
+                "refcount_order out of range (must be 0..=6)",
+            ))?
         } else {
             16
         };
@@ -1834,8 +1842,13 @@ pub(crate) fn decode_compressed_descriptor(entry: u64, cluster_bits: u32) -> (u6
     (host_off, span)
 }
 
-/// Read the backing-file path from the header and resolve it relative to the
-/// child image's directory if it isn't absolute.
+/// Read the backing-file path from the header and resolve it inside the child
+/// image's own directory.
+///
+/// The path must be relative, must not traverse above the image directory,
+/// and after resolution (including symlinks) must still be inside that
+/// directory. The resolved backing file must also be a regular file, checked
+/// before opening so a FIFO or device node cannot block or hang the reader.
 fn read_backing_path(
     dev: &Arc<dyn BlockDevice>,
     header: &Header,
@@ -1863,11 +1876,46 @@ fn read_backing_path(
     let s = std::str::from_utf8(&bytes).map_err(|_| Error::BadBackingPath)?;
     let p = Path::new(s);
     if p.is_absolute() {
-        Ok(p.to_path_buf())
-    } else {
-        let parent = child_path.parent().unwrap_or_else(|| Path::new("."));
-        Ok(parent.join(p))
+        return Err(Error::Corrupt(
+            "backing-file path must be relative to the image directory",
+        ));
     }
+    let mut depth = 0i64;
+    for component in p.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return Err(Error::Corrupt(
+                        "backing-file path escapes the image directory",
+                    ));
+                }
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => {
+                return Err(Error::Corrupt(
+                    "backing-file path must be relative to the image directory",
+                ));
+            }
+        }
+    }
+    let parent = child_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let root = std::fs::canonicalize(parent).map_err(Error::Io)?;
+    let resolved = std::fs::canonicalize(root.join(p)).map_err(Error::Io)?;
+    if !resolved.starts_with(&root) {
+        return Err(Error::Corrupt(
+            "backing-file path escapes the image directory",
+        ));
+    }
+    let meta = std::fs::metadata(&resolved).map_err(Error::Io)?;
+    if !meta.is_file() {
+        return Err(Error::Corrupt("backing file is not a regular file"));
+    }
+    Ok(resolved)
 }
 
 // ---------------------------------------------------------------------------

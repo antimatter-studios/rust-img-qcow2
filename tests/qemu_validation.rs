@@ -1012,12 +1012,15 @@ fn a_real_backing_chain_still_opens_and_reads_through() {
     let pattern = |i: u64| (i % 251) as u8;
     write_pattern(&raw, len, pattern);
     qemu_convert_raw_to_qcow2(&raw, &parent);
+    // Backing paths are confined to the child's directory, so the chain is
+    // created with the parent's basename relative to that directory.
+    let parent_name = parent.file_name().unwrap().to_str().unwrap();
     assert_qemu(&[
         "create",
         "-f",
         "qcow2",
         "-b",
-        parent.to_str().unwrap(),
+        parent_name,
         "-F",
         "qcow2",
         child.to_str().unwrap(),

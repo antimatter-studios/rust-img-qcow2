@@ -253,7 +253,10 @@ pub fn envelope(image: &Path, r: &Qcow2Reader) -> Result<Json, CliError> {
                 ("cluster_size", Json::from(h.cluster_size)),
                 ("cluster_bits", Json::from(h.cluster_bits)),
                 ("compression_type", compression_name(h.compression_type)),
-                ("refcount_bits", Json::from(1u64 << h.refcount_order.min(6))),
+                (
+                    "refcount_bits",
+                    Json::from(1u64.checked_shl(h.refcount_order).unwrap_or(0)),
+                ),
                 ("l1_size", Json::from(h.l1_size)),
                 ("snapshot_count", Json::from(h.nb_snapshots)),
                 ("encrypted", Json::from(h.crypt_method != 0)),
@@ -313,9 +316,10 @@ fn range(size: u64, offset: Option<u64>, length: Option<u64>) -> Result<(u64, u6
 /// Stream the guest's bytes. Each chunk is read before it is written, so
 /// an image that turns out unreadable part-way stops with status 1; what
 /// can be refused up front (no image, a range past the end) is refused
-/// before a byte is written. `-o FILE` writes `FILE.partial` and renames
-/// it, so FILE is never left half written, and skips runs of zeros so a
-/// mostly empty disk makes a sparse file.
+/// before a byte is written. `-o FILE` writes a private temporary file in
+/// FILE's directory and renames it into place, so FILE is never left half
+/// written, a predictable `.partial` path is never touched, and runs of
+/// zeros are skipped so a mostly empty disk makes a sparse file.
 fn read(
     image: &Path,
     offset: Option<u64>,
@@ -351,14 +355,19 @@ fn read(
             }
         }
         Some(dest) => {
-            let mut partial = dest.as_os_str().to_owned();
-            partial.push(".partial");
-            let partial = PathBuf::from(partial);
-            let copied = (|| -> Result<(), CliError> {
-                let io = |e: std::io::Error| {
-                    CliError::failed(format!("write {}: {e}", partial.display()))
-                };
-                let mut f = std::fs::File::create(&partial).map_err(io)?;
+            let parent = dest
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."));
+            let mut temp = tempfile::Builder::new()
+                .prefix(".img.qcow2-partial-")
+                .tempfile_in(parent)
+                .map_err(|e| CliError::failed(format!("write {}: {e}", dest.display())))?;
+            let partial = temp.path().to_path_buf();
+            let io =
+                |e: std::io::Error| CliError::failed(format!("write {}: {e}", partial.display()));
+            {
+                let f = temp.as_file_mut();
                 let mut at = offset;
                 let end = offset + length;
                 while at < end {
@@ -375,14 +384,11 @@ fn read(
                 // A trailing run of zeros was skipped, not written: the
                 // length is set, not implied.
                 f.set_len(length).map_err(io)?;
-                f.sync_all().map_err(io)
-            })();
-            if let Err(e) = copied {
-                let _ = std::fs::remove_file(&partial);
-                return Err(e);
+                f.sync_all().map_err(io)?;
             }
-            std::fs::rename(&partial, &dest)
-                .map_err(|e| CliError::failed(format!("rename to {}: {e}", dest.display())))?;
+            temp.persist(&dest).map_err(|e| {
+                CliError::failed(format!("rename to {}: {}", dest.display(), e.error))
+            })?;
         }
     }
     Ok(Outcome::done())

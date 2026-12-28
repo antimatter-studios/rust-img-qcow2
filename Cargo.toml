@@ -197,6 +197,12 @@ name = "cli_write"
 path = "tests/cli_write.rs"
 required-features = ["cli"]
 
+# The CLI read path's own safety guarantees, run against the built binary.
+[[test]]
+name = "cli_read"
+path = "tests/cli_read.rs"
+required-features = ["cli"]
+
 # Keep test assertions and overflow checks, without per-executable debug info.
 [profile.test]
 debug = false
