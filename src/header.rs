@@ -189,6 +189,15 @@ impl Header {
             )
         };
 
+        // refcount_order is a 3-bit field: refcount_bits = 1 << refcount_order,
+        // and the specification caps it at 6 (64-bit refcounts). An unchecked
+        // value can overflow a shift or misstate the refcount width.
+        if refcount_order > 6 {
+            return Err(Error::Corrupt(
+                "refcount_order out of range (must be 0..=6)",
+            ));
+        }
+
         // v3 additional-fields region starts at byte 104. The first byte is
         // `compression_type` (0 = zlib, 1 = zstd). Older v3 images set
         // header_length to 104 and omit this byte; treat as zlib.
