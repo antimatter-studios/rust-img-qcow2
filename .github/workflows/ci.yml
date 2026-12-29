@@ -190,7 +190,7 @@ jobs:
         # A failing tier already prints its tail into this job log; this is
         # what keeps the whole run once the runner is gone.
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-test-${{ matrix.os }}
           path: rust-img-qcow2/tmp/logs/
@@ -256,7 +256,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh lib32 38
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-lib32
           path: rust-img-qcow2/tmp/logs/
@@ -370,7 +370,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh release 225
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-release
           path: rust-img-qcow2/tmp/logs/
@@ -451,8 +451,10 @@ jobs:
       # tests/ci_profile.rs holds this loop and its floor in place. The floor
       # went to 2 when test-package-cli.sh left with the packaging it tested
       # (rust-fs-core's now, tested there, #146), and to 3 with
-      # test-ci-profile.sh, the CI plan and verdict truth tables, and to 4
-      # with test-images-on-disk.sh, which keeps the tests' images on disk.
+      # test-ci-profile.sh, the CI plan and verdict truth tables, to 4
+      # with test-images-on-disk.sh, which keeps the tests' images on disk,
+      # and to 5 with test-tier-logs-uploaded.sh, which keeps every tier's
+      # log uploaded through rust-fs-core's waiting action.
       - name: script tests (tests/scripts/*.sh, by glob)
         working-directory: rust-img-qcow2
         shell: bash
@@ -465,7 +467,7 @@ jobs:
             bash "$t" || failed=$((failed + 1))
             ran=$((ran + 1))
           done
-          floor=4
+          floor=5
           echo "ran $ran script tests, $failed failed (floor $floor)"
           [ "$failed" -eq 0 ] || exit 1
           [ "$ran" -ge "$floor" ] || { echo "::error::ran $ran script tests, floor is $floor"; exit 1; }
@@ -543,7 +545,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh qemu 23
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-qemu
           path: rust-img-qcow2/tmp/logs/
@@ -627,7 +629,7 @@ jobs:
           bash ../../../rust-fs-core/scripts/package-cli.sh "$version" linux-x86_64 ../../target/release
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli
           path: rust-img-qcow2/tmp/logs/
@@ -745,7 +747,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh cli 404
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-x86_64
           path: rust-img-qcow2/tmp/logs/
@@ -858,7 +860,7 @@ jobs:
           bash ../rust-fs-core/scripts/test-floor.sh cli 404
       - name: keep the tier log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
         with:
           name: tier-logs-cli-windows-arm64
           path: rust-img-qcow2/tmp/logs/
@@ -946,6 +948,14 @@ jobs:
         working-directory: rust-img-qcow2
         shell: bash
         run: bash ../rust-fs-core/scripts/tier.sh semver semver 40 4000 -- bash ../rust-fs-core/scripts/semver-check.sh
+      - name: keep the tier log
+        if: always()
+        uses: antimatter-studios/rust-fs-core/.github/actions/upload-artifact@latest
+        with:
+          name: tier-logs-semver
+          path: rust-img-qcow2/tmp/logs/
+          if-no-files-found: warn
+          retention-days: 7
 
   ci-ok:
     name: ci-ok
