@@ -7,6 +7,10 @@ mod common;
 
 mod changelog;
 mod ci_profile;
+#[cfg(feature = "cli")]
+mod cli_read;
+#[cfg(feature = "cli")]
+mod cli_write;
 mod feature_gated_targets;
 mod ffi_is_opt_in;
 mod release_attestation;

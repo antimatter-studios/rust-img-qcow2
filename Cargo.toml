@@ -75,7 +75,17 @@ ffi = ["rust-fs-core/ffi"]
 # ok. 0 passed` under the cross-validation suite's own name. Requiring the
 # feature takes the target out of that run, so the line is absent rather
 # than green. tests/feature_gated_targets.rs holds every feature-gated test
-# target to this. See #50.
+# target to this. See #50. It keeps its own target because the feature gate
+# is crate-level and the qemu-validation job names it with `--test
+# qemu_validation` (rust-fs-core#544).
+[[test]]
+name = "qemu_validation"
+path = "tests/qemu_validation.rs"
+required-features = ["qemu-validation"]
+
+# The integration suites, as one program (rust-fs-core#544). tests/cli_read.rs
+# and tests/cli_write.rs are modules here behind `#[cfg(feature = "cli")]`:
+# they run the built binary, which only a `cli` build has.
 [[test]]
 name = "main"
 path = "tests/main.rs"
@@ -89,11 +99,6 @@ path = "tests/header_names_the_built_library.rs"
 [[test]]
 name = "fuzz_decoders"
 path = "tests/fuzz_decoders.rs"
-
-[[test]]
-name = "qemu_validation"
-path = "tests/qemu_validation.rs"
-required-features = ["qemu-validation"]
 
 [dependencies]
 # Private, automatically cleaned staging for pipe input to the CLI.
@@ -189,20 +194,6 @@ panic = "unwind"  # required for catch_unwind at the C-ABI boundary
 [profile.dev]
 opt-level = 1
 panic = "unwind"
-
-# The command-line tool's own write refusals, run against the built binary.
-# It needs the `rust-img-qcow2` target, which needs `cli`; the debug and
-# release tiers pass `--features cli`, so they build and run it.
-[[test]]
-name = "cli_write"
-path = "tests/cli_write.rs"
-required-features = ["cli"]
-
-# The CLI read path's own safety guarantees, run against the built binary.
-[[test]]
-name = "cli_read"
-path = "tests/cli_read.rs"
-required-features = ["cli"]
 
 # Keep test assertions and overflow checks, without per-executable debug info.
 [profile.test]
