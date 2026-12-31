@@ -142,11 +142,15 @@ jobs:
         # `ffi` is opt-in (#187): a staticlib built without it has no C entry
         # points, and only the archive itself can show that. The core header
         # is the one in the rust-fs-core release Cargo.lock resolves, read
-        # from its registry source, not the sibling checkout's.
+        # from its registry source, not the sibling checkout's. The lock can
+        # carry a second, older core for another dependency (disk_partitions
+        # pins ^0.7.2 while this crate takes 0.8), so select the package this
+        # crate depends on through the resolve graph, not every package of
+        # that name.
         if: runner.os == 'Linux'
         working-directory: rust-img-qcow2
         run: |
-          core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '.packages[] | select(.name == "rust-fs-core") | .manifest_path')")/include/fs_core.h"
+          core_h="$(dirname "$(cargo metadata --locked --format-version 1 | jq -r '. as $m | ($m.packages[] | select(.name == "rust-img-qcow2") | .id) as $root | $m.resolve.nodes[] | select(.id == $root) | .deps[] | select(.pkg | split("#")[-1] | startswith("rust-fs-core@")) | .pkg as $pkg | $m.packages[] | select(.id == $pkg) | .manifest_path')")/include/fs_core.h"
           bash ../rust-fs-core/scripts/check-c-abi-symbols.sh target/debug/libimg_qcow2.a include/img_qcow2.h "$core_h"
       - name: test
         working-directory: rust-img-qcow2
