@@ -1,7 +1,7 @@
 //! Shared synthetic-image builders for integration tests.
 //!
-//! Each integration test binary in `tests/` (`synthetic.rs`,
-//! `qemu_validation.rs`, …) can include this module via `mod common;`.
+//! The integration test programs (`tests/main.rs`, `tests/qemu_validation.rs`)
+//! include this module via `mod common;`.
 //! Builders here hand-write the on-disk byte layout per the qcow2 spec —
 //! the reader/writer is never invoked when producing fixtures.
 //!

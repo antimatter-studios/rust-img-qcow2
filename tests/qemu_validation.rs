@@ -124,8 +124,8 @@ fn our_reader_returns_zeros_for_empty_qemu_image() {
 /// }
 /// ```
 ///
-/// and `synthetic.rs` is an ordinary integration target, compiled by
-/// `cargo test --locked --all-targets` in the `test` job. That job's
+/// and `synthetic.rs` is a module of the ordinary integration test program,
+/// compiled by `cargo test --locked --all-targets` in the `test` job. That job's
 /// matrix is ubuntu/macos/windows and it installs no `qemu-utils`; the
 /// only `apt-get install` of it in the repository is in the
 /// `qemu-validation` job, which runs `--test qemu_validation` and so

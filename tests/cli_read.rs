@@ -1,7 +1,7 @@
 //! `img.qcow2 read -o` writes through a private temporary file, never the
 //! predictable `<dest>.partial` path a symlink or stale file could occupy.
 
-mod common;
+use crate::common;
 
 use std::path::Path;
 use std::process::Command;
