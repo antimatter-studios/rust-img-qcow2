@@ -485,7 +485,7 @@ dependencies = [
  "base64",
  "crc32fast",
  "pbkdf2",
- "rust-fs-core",
+ "rust-fs-core 0.7.2",
  "serde",
  "serde_json",
  "sha2",
@@ -498,6 +498,16 @@ name = "rust-fs-core"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "42b5df30fd9f9401cb623ac911d32029e1459fc848a8b896b4d32eb9e1a49cc9"
+dependencies = [
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "rust-fs-core"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c43dd887b3daff9f0bf1285eb359b3e5a9a0bcaa602a2ff50b470acb591f6e5"
 dependencies = [
  "clap",
  "clap_complete",
@@ -519,7 +529,7 @@ dependencies = [
  "clap",
  "flate2",
  "rust-disk-partitions",
- "rust-fs-core",
+ "rust-fs-core 0.8.0",
  "ruzstd",
  "same-file",
  "saphyr",
