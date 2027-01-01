@@ -125,7 +125,7 @@ ruzstd = "0.8"
 # `[patch.crates-io]` in an uncommitted .cargo/config.toml; see AGENTS.md.
 # The C API uses the shared device handle and error functions. Core's `ffi`
 # is turned on by this crate's own `ffi` feature, never here (#187).
-rust-fs-core = { version = "0.8.0", features = ["layers"] }
+rust-fs-core = { version = "0.8.1", features = ["layers"] }
 serde = { version = "1", features = ["derive"] }
 # The command-line tool's argument parser, behind the `cli` feature (see the
 # `rust-img-qcow2` target above). No derive: the builder API keeps the tool's
@@ -183,7 +183,7 @@ toml = "1.1.5"
 # without a copy. Both are new in 0.5.2. The dependency above stays as it
 # is; this adds the feature for the tests alone, and never reaches a
 # consumer.
-rust-fs-core = { version = "0.8.0", features = ["test-support"] }
+rust-fs-core = { version = "0.8.1", features = ["test-support"] }
 
 [profile.release]
 lto = true
