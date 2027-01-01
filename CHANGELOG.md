@@ -10,6 +10,23 @@ pull request; a release gathers them into a section here.
 
 ## [Unreleased]
 
+## [0.10.0] — 2027-01-01
+
+### Added
+
+- The `inspect` example is back (#173). It opens a QCOW2 with `Qcow2Reader::open`, probes its partition table and sniffs each partition's filesystem kind through `rust-disk-partitions` 0.9.0, with a local adapter bridging its `rust-fs-core` 0.7 `BlockRead` to this crate's 0.8 core.
+
+### Changed
+
+- **Breaking:** the crate resolves `rust-fs-core` 0.8.1, so callers passing a core block device to QCOW2 must move to the 0.8 line.
+- The fuzz package and the release workflow resolve and pin the same `rust-fs-core` 0.8.1 release.
+
+### Fixed
+
+- Backing-file paths are confined to the image directory: absolute paths, traversal outside it, and non-regular backing files such as FIFOs are refused.
+- Out-of-range `refcount_order` values are refused during header parsing instead of overflowing a shift or miscomputing refcount widths.
+- `img.qcow2 read -o` writes through a private temporary file with an unpredictable name instead of a followable `.partial` path.
+
 ## [0.9.0] — 2026-12-22
 
 ### Added
@@ -426,7 +443,8 @@ pull request; a release gathers them into a section here.
 
 - `am-fs-core` and `am-partitions` dependencies move to 0.2.
 
-[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/antimatter-studios/rust-img-qcow2/compare/v0.6.1...v0.7.0
